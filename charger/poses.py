@@ -17,7 +17,11 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-FILE = Path(__file__).resolve().parent.parent / "calib" / "poses.json"
+import os
+
+ROOT = Path(__file__).resolve().parent.parent
+# Real-arm poses by default. Sim tools set CHARGER_POSES=calib/poses_sim.json so the two never mix.
+FILE = ROOT / os.environ.get("CHARGER_POSES", "calib/poses.json")
 
 
 @dataclass
@@ -29,7 +33,9 @@ class Pose:
     saved_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
-LIMITS_FILE = Path("/tmp/rua-real/arm.json")   # written by `rua serve --work-directory /tmp/rua-real`
+# The station writes its limits into <--work-directory>/arm.json: /tmp/rua-real on the real arm,
+# /tmp/rua-charger for scripts/sim_up.sh. Override with CHARGER_STATION_WORK.
+LIMITS_FILE = Path(os.environ.get("CHARGER_STATION_WORK", "/tmp/rua-real")) / "arm.json"
 LIMIT_MARGIN = 0.03                             # rad, ~1.7 deg
 
 

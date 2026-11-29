@@ -93,18 +93,19 @@ class Robot:
         return rep
 
     async def move_to(self, xyz, *, approach: str = "down", jaw_yaw: float = 0.0,
-                      speed: float = C.SPEED_FAST) -> MoveReport:
+                      speed: float = C.SPEED_FAST, allow_limited: bool = False) -> MoveReport:
         """Tool point to xyz (metres, world). approach 'down' = jaws point at the table."""
         orientation = GraspOrientation(approach=NamedApproach(approach), jaw_yaw_radians=jaw_yaw)
-        r = await self.moving.move_to_pose(list(map(float, xyz)), orientation, max_joint_speed=speed)
-        return self._check(r, f"move_to {tuple(round(v, 3) for v in xyz)}")
+        r = await self.moving.move_to_pose(list(map(float, xyz)), orientation,
+                                           max_joint_speed=min(speed, C.MAX_SPEED))
+        return self._check(r, f"move_to {tuple(round(v, 3) for v in xyz)}", allow_limited)
 
     async def preview(self, xyz, *, approach: str = "down", jaw_yaw: float = 0.0):
         orientation = GraspOrientation(approach=NamedApproach(approach), jaw_yaw_radians=jaw_yaw)
         return await self.arm.preview_pose(list(map(float, xyz)), orientation)
 
     async def move_joints(self, q, *, speed: float = C.SPEED_FAST) -> MoveReport:
-        r = await self.moving.move_to_joints(list(map(float, q)), max_joint_speed=speed)
+        r = await self.moving.move_to_joints(list(map(float, q)), max_joint_speed=min(speed, C.MAX_SPEED))
         return self._check(r, "move_joints")
 
     async def gripper(self, opening: float) -> MoveReport:

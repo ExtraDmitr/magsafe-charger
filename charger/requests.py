@@ -26,6 +26,9 @@ from typing import Callable
 from . import config as C
 from .brain import manual
 
+# Real-arm vision skills run as their own process (they take the lease themselves), answered here.
+SCRIPTED = {"align": ("scripts/teach_align.py", ["align", "--grab"], "find the charger with the cameras and grab it"),
+            "release": ("scripts/teach_align.py", ["release"], "open the jaws, lift, go to ready")}
 IMMEDIATE = {"stop": "stop the arm now (cancels the current job)",
              "status": "current job, queue, phone batteries",
              "help": "this list"}
@@ -41,7 +44,7 @@ class Request:
     arg: str | None = None            # free argument, e.g. a pose name for /goto
 
 
-ARG_COMMANDS = {"goto"}               # commands whose argument is a name, not a phone letter
+ARG_COMMANDS = {"goto", "record", "play"}               # commands whose argument is a name, not a phone letter
 
 
 def parse(text: str) -> tuple[str, str | None] | None:
@@ -56,7 +59,7 @@ def parse_full(text: str) -> tuple[str, str | None, str | None] | None:
     if not m:
         return None
     action, word = m.group(1).lower(), m.group(2)
-    if action not in {"charge", *manual.COMMANDS, *IMMEDIATE, "start"}:
+    if action not in {"charge", *manual.COMMANDS, *IMMEDIATE, *SCRIPTED, "start"}:
         return None
     if action in ARG_COMMANDS:
         return action, None, word
@@ -80,6 +83,7 @@ def help_text() -> str:
     for c in manual.COMMANDS.values():
         extra = " [A|B]" if c.needs_phone or c.name == "locate" else (" NAME" if c.name in ARG_COMMANDS else "")
         lines.append(f"/{c.name}{extra} - {c.help}")
+    lines += [f"/{k} - {v[2]}" for k, v in SCRIPTED.items()]
     lines += [f"/{k} - {v}" for k, v in IMMEDIATE.items()]
     lines += ["", "Without a phone letter I pick the only phone I see, or ask you which one."]
     return "\n".join(lines)
@@ -168,6 +172,7 @@ class Telegram:
         """The '/' menu in Telegram's input box."""
         cmds = [{"command": "charge", "description": "full charge cycle for a phone"}]
         cmds += [{"command": c.name, "description": c.help[:250]} for c in manual.COMMANDS.values()]
+        cmds += [{"command": k, "description": v[2]} for k, v in SCRIPTED.items()]
         cmds += [{"command": k, "description": v} for k, v in IMMEDIATE.items()]
         self._safe(lambda: self._call("setMyCommands", commands=json.dumps(cmds)))
 
@@ -207,6 +212,27 @@ class Telegram:
                     continue
                 await self._handle(queue, chat, text.strip())
 
+    async def _scripted(self, action: str, reply) -> None:
+        """Run a real-arm script as a child process and send its key lines back."""
+        import sys
+        from pathlib import Path
+        script, args, what = SCRIPTED[action]
+        root = Path(__file__).resolve().parent.parent
+        reply(f"On it: {what} ...")
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-u", str(root / script), *args, cwd=str(root),
+            env={**os.environ, "CHARGER_SIM": "0"},
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL)
+        keep = ("ALIGNED", "GRABBED", "search: wrist sees", "at ready", "failed", "stopped", "not found",
+                "couldn't", "holding", "lost", "coarse")
+        async for raw in proc.stdout:
+            line = raw.decode(errors="replace").strip()
+            print(f"[{action}] {line}")
+            if any(k in line for k in keep):
+                reply(f"🦾 {line[:300]}")
+        code = await proc.wait()
+        reply(f"/{action} {'done' if code == 0 else 'stopped (code %d)' % code}.")
+
     async def _handle(self, queue: asyncio.Queue, chat: int, text: str) -> None:
         def reply(t, buttons=None, c=chat):
             self.send(c, t, buttons)
@@ -227,6 +253,8 @@ class Telegram:
             reply(self.status() if self.status else f"{queue.qsize()} request(s) waiting")
         elif action in ("help", "start"):
             reply(help_text())
+        elif action in SCRIPTED:
+            asyncio.create_task(self._scripted(action, reply))
         else:
             ahead = queue.qsize()
             reply(f"OK: /{action}{' ' + (phone or arg) if (phone or arg) else ''}"

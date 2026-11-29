@@ -58,19 +58,19 @@ from hebbian_rua.client.station_client import StationClient  # noqa: E402
 
 import sys  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from charger import poses  # noqa: E402  (taught poses: scripts/teach_poses.py)
+from charger import config as C, poses  # noqa: E402  (taught poses: scripts/teach_poses.py)
 
 STEADY = "SteadyPos"         # pose to go to right after arming (teach_poses.py: save SteadyPos)
 REST = "RestPos"             # folded on the table: start here, and come back here on quit
 START_COUNTDOWN_S = 3.0      # "support the arm" warning before the automatic ARM at start
 REST_PAUSE_S = 2.0           # pause at rest before going to steady
 WORK_DIR = Path("/tmp/rua-real")   # the station's --work-directory (arm.json has the limits)
-STEADY_SPEED = 0.3           # rad/s, slow on purpose: someone is holding the arm
+STEADY_SPEED = min(0.3, C.MAX_SPEED)   # rad/s, slow on purpose: someone is holding the arm
 
 TRANSLATION_MPS = 0.035      # tool speed at 100% (m/s)   - ChargeShift's values
 YAW_RADPS = 0.7
 GRIPPER_PER_S = 0.65
-JOINT_SPEED_RADPS = 0.45
+JOINT_SPEED_RADPS = min(0.45, C.MAX_SPEED)   # capped by CHARGER_MAX_SPEED (default 0.3)
 LOOP_HZ = 12.0
 SPEED_LEVELS = (0.25, 0.5, 1.0)
 DEADZONE = 0.12

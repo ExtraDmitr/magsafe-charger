@@ -121,6 +121,45 @@ async def _goto_named(ctx: Ctx, name: str):
     ctx.reply(f"At {name}." + (" (kept inside limits: " + "; ".join(notes) + ")" if notes else ""))
 
 
+@command("record", "save the arm's current pose: /record NAME (torque may be off)", moves=False)
+async def _record(ctx: Ctx):
+    from .. import motions
+    if not ctx.arg:
+        ctx.reply("Usage: /record NAME  (e.g. /record peel_3)")
+        return
+    p = await motions.record(ctx.robot, ctx.arg, note="recorded from Telegram")
+    ctx.reply(f"Saved {ctx.arg}: {[round(q, 2) for q in p.joints]} grip={p.gripper}")
+
+
+@command("play", "replay a taught motion: /play peel (= peel_1..N) or /play NAME")
+async def _play(ctx: Ctx):
+    from .. import motions, poses
+    if not ctx.arg:
+        ctx.reply("Usage: /play peel  (plays peel_1, peel_2, ...)")
+        return
+    names = motions.motion_names(ctx.arg) or ([ctx.arg] if poses.get(ctx.arg) else [])
+    if not names:
+        ctx.reply(f"No motion '{ctx.arg}' (no {ctx.arg}_1.. or pose {ctx.arg}).")
+        return
+    ctx.reply(f"Playing {len(names)} keyframes: {names[0]} .. {names[-1]}")
+    await motions.play(ctx.robot, names, log=ctx.log)
+    ctx.reply(f"Done: {ctx.arg}.")
+
+
+@command("home", "fixed rest stance: folded to the left of the base, off the stops")
+async def _home(ctx: Ctx):
+    from .. import stance
+    await stance.rest(ctx.robot)
+    ctx.reply("At rest (home).")
+
+
+@command("ready", "ready stance: jaws open, pointing down above the dock")
+async def _ready(ctx: Ctx):
+    from .. import stance
+    await stance.ready(ctx.robot)
+    ctx.reply("Ready above the dock.")
+
+
 @command("park", "move to the park pose, out of the way")
 async def _park(ctx: Ctx):
     await skills.park(ctx.robot)

@@ -4,8 +4,7 @@
     L2 agent_cycle()         replaces the L0 script  (Gemini calls our skills as tools)
     L3 check_attached()      replaces the ArUco check (wrist JPEG -> attached yes/no)
 
-Status: written against google-genai 1.x GenerateContent with function calling, NOT run
-against the real API yet (no key in the cloud session). Run with CHARGER_FAKE_GEMINI=1 to
+Status: L2 run live against gemini-4-neon in sim on 2026-11-29 (see docs/status notes). Run with CHARGER_FAKE_GEMINI=1 to
 exercise all the plumbing in sim: the fake answers from ArUco / replays the L0 order
 through the same tool dispatcher, so only the model call itself is untested.
 
@@ -141,11 +140,41 @@ class ToolRunner:
         self.charge_seconds, self.check_fn, self.locate_fn = charge_seconds, check_fn, locate_fn
         self.poses: dict[str, PhonePose] = {}
         self.done: bool | None = None
+        # Guardrails: a tiny world state so a confused model can't ask for impossible motions.
+        self.holding = False               # charger in the gripper
+        self.on_phone: str | None = None   # phone the charger sits on
+        self.motions = 0                   # motion tool calls this cycle
+
+    MOTION = {"grab_charger_from_dock", "place_charger_on_phone", "detach_charger_from_phone",
+              "return_charger_to_dock"}
+    MAX_MOTIONS = 10
+
+    def refuse(self, name: str, args: dict) -> str | None:
+        """Why this call is not allowed right now (None = allowed). Returned to the model."""
+        if name in self.MOTION and self.motions >= self.MAX_MOTIONS:
+            return f"motion budget used up ({self.MAX_MOTIONS}); call finish"
+        if name == "grab_charger_from_dock" and (self.holding or self.on_phone):
+            return "the charger is not in the dock" + (" (you are holding it)" if self.holding else f" (it is on phone {self.on_phone})")
+        if name == "place_charger_on_phone" and not self.holding:
+            return "you are not holding the charger; grab it from the dock first"
+        if name == "detach_charger_from_phone" and self.on_phone != args.get("phone"):
+            return f"the charger is not on phone {args.get('phone')}" + (f" (it is on {self.on_phone})" if self.on_phone else "")
+        if name == "return_charger_to_dock" and not self.holding:
+            return "you are not holding the charger"
+        if "phone" in args and args["phone"] not in C.PHONES:
+            return f"unknown phone {args['phone']!r}; phones are {', '.join(C.PHONES)}"
+        return None
 
     async def __call__(self, name: str, args: dict) -> dict:
         if "phone" in args:  # models say "Phone B" or "b"; our ids are "B"
             args = {**args, "phone": str(args["phone"]).strip().upper().removeprefix("PHONE").strip()}
         self.log(f"tool {name}({args})")
+        why = self.refuse(name, args)
+        if why:
+            self.log(f"  refused: {why}")
+            return {"error": why}
+        if name in self.MOTION:
+            self.motions += 1
         dx, dy = C.DOCK_CENTER
         top = C.PHONE_SIZE[2]
         try:
@@ -154,7 +183,7 @@ class ToolRunner:
                 self.poses[p.name] = p
                 return {"x_mm": round(p.x * 1000), "y_mm": round(p.y * 1000), "yaw_deg": round(math.degrees(p.yaw))}
             if name == "grab_charger_from_dock":
-                await skills.grab_adapter(self.r, dx, dy, 0.0); return {"ok": True}
+                await skills.grab_adapter(self.r, dx, dy, 0.0); self.holding = True; return {"ok": True}
             if name in ("place_charger_on_phone", "detach_charger_from_phone", "check_attached"):
                 p = self.poses.get(args["phone"])
                 if p is None:
@@ -162,14 +191,17 @@ class ToolRunner:
                 mx, my = p.magsafe_xy()
                 if name == "place_charger_on_phone":
                     await skills.place_adapter(self.r, mx, my, p.yaw, surface_z=top)
+                    self.holding, self.on_phone = False, p.name
                     await skills.park(self.r)
                 elif name == "detach_charger_from_phone":
                     await skills.detach_adapter(self.r, mx, my, p.yaw, surface_z=top)
+                    self.holding, self.on_phone = True, None
                 else:
                     return {"attached": await self.check_fn(self.r, self.table, p, self.log)}
                 return {"ok": True}
             if name == "return_charger_to_dock":
-                await skills.place_adapter(self.r, dx, dy, 0.0); await skills.park(self.r); return {"ok": True}
+                await skills.place_adapter(self.r, dx, dy, 0.0); self.holding = False
+                await skills.park(self.r); return {"ok": True}
             if name == "wait_charging":
                 await asyncio.sleep(min(float(args.get("seconds", self.charge_seconds)), self.charge_seconds))
                 return {"ok": True}
@@ -222,6 +254,10 @@ async def agent_cycle(robot, table, phone: str, *, charge_seconds: float, reply,
             model=C.GEMINI_MODEL, contents=history, config=config))
         content = resp.candidates[0].content
         history.append(content)
+        thoughts = " ".join(p.text.strip() for p in content.parts if getattr(p, "text", None) and p.text.strip())
+        if thoughts:   # Gemini's own words between tool calls: log + owner (shortened) = visible reasoning
+            log(f"gemini: {thoughts}")
+            reply(f"🤖 {thoughts[:300]}")
         calls = [p.function_call for p in content.parts if p.function_call]
         if not calls:
             log(f"gemini says: {resp.text}")

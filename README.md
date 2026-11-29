@@ -8,6 +8,41 @@ block can be swapped for Gemini one at a time (ladder L0 -> L3).
 Architecture doc: see the project thread (Claude Doc "MagSafe charger architecture").
 Diagrams: Miro board, frames "A1..." next to the ladder.
 
+## Status at submission (2026-11-29, 16:00 SGT)
+
+| Part | Where it runs | State |
+|---|---|---|
+| Telegram bot (`@magsafebot_bot`): allow-list, `/charge`, manual skills, `/align`, `/release`, `/status`, `/stop` | Mac | working |
+| iPhone Shortcuts: "charger connected" -> Telegram + attach check (`CHARGER_CHECK=phone`) | iPhone -> Mac | working |
+| **Gemini L2** (`gemini-4-neon`) decides the whole charge cycle, with guardrails + reasoning to Telegram | sim | **working live** (9 tool calls, 65 s) |
+| RUA + Gemini visual alignment (`rua-examples/.../agent_quickstart.py --provider gemini`) | sim | 6.5 mm from the adapter, slow (~12 min) |
+| Vision-guided grab: side camera (PnP from table markers) + wrist-camera servo to a taught view, grab at a taught claw height | **real SO-101** | works when the marker is in view; shadows can lose it |
+| Taught motions: `record_keyframes` / `play` (peel by demonstration) | sim (5/5), real: improvised `scripts/peel.py` | sim proven |
+| Place on phone + peel on the real arm | real | not yet |
+
+## Run on the real arm (what we demoed)
+
+```bash
+uv sync
+uv run rua serve --so101-config-directory ../so101-arm-configs --work-directory /tmp/rua-real \
+  --recordings-directory ../../data/magsafe_charger/recordings          # terminal 1 (cameras by USB id)
+CHARGER_SIM=0 uv run python -u -m charger.run --level 0 --telegram      # terminal 2: the bot
+uv run python scripts/teach_align.py record      # once: arm at ready, adapter under the jaws, Enter
+uv run python scripts/teach_align.py align --grab    # or Telegram /align ; /release to let go
+uv run python scripts/disarm.py                   # torque off (support the arm)
+```
+Tools: `scripts/live_view.py` (cameras + ArUco overlay, http://127.0.0.1:8095),
+`scripts/diagnose_enable.py` (which joint moves at torque-on), `scripts/stance.py rest|ready`,
+`scripts/teleop_gamepad.py` (8BitDo/any SDL pad), `scripts/teach_poses.py` (poses by hand).
+Every joint speed is capped at `CHARGER_MAX_SPEED` (default 0.3 rad/s).
+
+## Lessons from the real arm (read before touching it)
+- Arming fails ("Moved during enable") with a joint on its hard stop: rest the arm on a block.
+- Never write servo registers by hand: a Goal_Position write turns torque on, and joints at the
+  edge of their range can run the long way round (that is how our arm hit the table).
+- macOS renumbers cameras: select them by USB vendor:product:serial (`cameras.toml`).
+- ArUco close-ups need `adaptiveThreshWinSizeMax = 53`; shadows on the marker still lose it.
+
 ## Layers (who talks to whom)
 
 ```

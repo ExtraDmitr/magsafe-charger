@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+logs/
+outputs/
+sim/models/generated/
+*.tmp
+.env
+traces/
+sim/models/so101_magsafe/assets_v*_unused/
+.DS_Store

@@ -1,0 +1,94 @@
+"""Every number the charger uses, in one place.
+
+Tomorrow on the real table you tune numbers here, not code. Units: metres, radians,
+world frame = RUA's: origin under the arm base on the table, +X forward, +Y left, +Z up.
+"""
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+# --- Station -------------------------------------------------------------------------
+ARM = "arm"                         # RUA arm name (single-arm profiles call it "arm")
+# RUA camera names. The station prefixes simulator cameras with "sim_"; on the real arm use
+# the names you pass to `rua serve --camera overview=<dev> --camera wrist=<dev>`.
+SIM = os.environ.get("CHARGER_SIM", "1") == "1"      # CHARGER_SIM=0 on the real arm
+OVERHEAD_CAMERA = "sim_overview" if SIM else "overview"
+WRIST_CAMERA = "sim_wrist" if SIM else "wrist"
+LEASE_LABEL = "magsafe charger"
+JOINT_NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
+REST_JOINTS = [0.0, -1.6, 1.5, 1.2, 0.0]   # sim start pose only (folded, like a parked arm)
+
+# --- Motion --------------------------------------------------------------------------
+SPEED_FAST = 0.8                    # rad/s, free moves in the air
+SPEED_SLOW = 0.25                   # rad/s, the last few cm near the adapter/phone
+HOVER_HEIGHT = 0.03                  # stop this far above a target before the slow descent
+SAFE_HEIGHT = 0.07                   # travel height. Pointing straight down only reaches ~8 cm tool height (wrist_flex limit)
+
+# Gripper opening as RUA sees it: 0 = closed, 1 = open (= 1.5 rad on the SO-101 profile).
+# v5 needs ~0.9 rad to swing the long moving key clear: 0.9 / 1.5 = 0.6.
+GRIPPER_RELEASE = 0.6
+GRIPPER_HOLD = 0.0
+PEEL_TILT = 0.35                    # rad of wrist_flex (~20 deg) that lifts one edge first
+PEEL_LIFT = -0.12                   # rad of shoulder_lift (negative = up) after the tilt
+SIDE_SLIDE = 0.014                  # park this far toward the fixed jaw, then slide on/off the key
+
+# The adapter is held by its block, so RUA's "tool point" (stock fingers' midpoint) is NOT
+# the block top. Block top of a held adapter, in RUA's tool frame (x = jaw closing axis,
+# z = toward the jaw tips). Measured in sim by tests/test_02_tool_offset.py (spread 0.0 mm);
+# re-measure on the real arm with calipers.
+TOOL_IN_TOOLFRAME = (-0.0079, 0.0002, -0.0181)
+JAW_YAW_OFFSET = math.pi    # RUA jaw yaw = adapter yaw + pi (gripper body x = -RUA tool x, checked in sim)
+FIXED_JAW_SIGN = 1.0        # fixed jaw lies along +RUA tool x (= -gripper body x)
+SEAT_CLEARANCE = 0.0005     # block-top target sits this far above the true seat
+PLACE_PRESS = -0.002        # go this far below the seat when placing (magnet/table stops it)
+PARK_TOOL = (0.20, 0.0, 0.07)     # tool point, out of the phones' way (pointing down, reachable)
+
+# --- Places --------------------------------------------------------------------------
+DOCK_CENTER = (0.200, 0.000)        # adapter centre in the dock (matches the v5 sim curbs)
+ADAPTER_HEIGHT = 0.0373             # adapter base -> block top (site block_top)
+
+
+@dataclass(frozen=True)
+class Phone:
+    name: str
+    pose: tuple[float, float, float]    # x, y, yaw of the phone centre (yaw 0 = top of phone at +X)
+    aruco_id: int
+    rgba: tuple[float, float, float, float]
+    description: str                    # what Gemini is told to look for
+
+
+PHONE_SIZE = (0.1476, 0.0716, 0.0078)   # L x W x thickness, about an iPhone 15/16
+PHONES = {
+    "A": Phone("A", (0.170, 0.150, math.radians(10)), 1, (0.15, 0.30, 0.75, 1), "phone in a blue case"),
+    "B": Phone("B", (0.170, -0.150, math.radians(-15)), 2, (0.85, 0.35, 0.25, 1), "phone in an orange case"),
+}
+PHONE_MARKER_SIZE = 0.030
+# Sticker centre in the phone frame (x toward the phone top): near the bottom end.
+PHONE_MARKER_OFFSET = (-(0.1476 / 2 - 0.030 / 2 - 0.006), 0.0)
+PHONE_MARKER_YAW = 0.0      # marker "top edge" direction -> phone top; found by test_04
+# Where the MagSafe ring sits on the phone back, in the phone frame (centre of the back).
+MAGSAFE_OFFSET = (0.0, 0.0)
+
+ADAPTER_ARUCO_ID = 0
+ATTACH_TOLERANCE = 0.008    # adapter centre within 8 mm of the MagSafe spot = attached
+ADAPTER_MARKER_SIZE = 0.025      # fills the 25 mm recess on the v5 block top
+
+# --- Cameras / calibration -----------------------------------------------------------
+OVERHEAD_CAMERA_POS = (0.17, 0.0, 0.70)
+OVERHEAD_CAMERA_FOVY_DEG = 45
+# ArUco 4x4 anchors taped flat at measured table points (id -> x, y). Overhead camera must
+# see all four. Measure from the arm base centre with a tape measure on the day.
+ANCHORS = {10: (0.32, 0.22), 11: (0.32, -0.22), 12: (0.05, 0.22), 13: (0.05, -0.22)}
+ANCHOR_SIZE = 0.030
+TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # written by test_04
+CHECKER_SQUARES = 8                 # inner corners = squares - 1
+CHECKER_SQUARE_M = 0.025
+CHECKER_CENTER = (0.17, 0.0)
+
+# --- Physics (sim only) ----------------------------------------------------------------
+MAGNET_FORCE_N = 10.0               # a real MagSafe holds roughly 1 kg straight off
+
+# --- Gemini --------------------------------------------------------------------------
+GEMINI_MODEL = "gemini-4-argon"     # list models on the day; Carbon id unconfirmed

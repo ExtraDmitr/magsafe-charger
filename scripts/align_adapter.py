@@ -24,12 +24,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+REACH = 0.45            # m from the base origin: farther "adapter" detections are other markers
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CHARGER_SIM", "0")
 from hebbian_rua.client.station_client import StationClient  # noqa: E402
 
 from charger import config as C, skills  # noqa: E402
-from charger.perception.pnp import TableCamera  # noqa: E402
+from charger.perception.pnp import WRIST_HFOV_DEG, TableCamera, detect_markers_upscaled  # noqa: E402
 from charger.perception.table import detect_markers  # noqa: E402
 from charger.station import MotionError, Robot  # noqa: E402
 
@@ -51,14 +53,16 @@ async def locate_adapter(frames: int = 15):
                     cam = c
             except RuntimeError:
                 pass
-            m = detect_markers(img).get(C.ADAPTER_ARUCO_ID)
+            m = detect_markers_upscaled(img).get(C.ADAPTER_ARUCO_ID)
             if m is not None and cam is not None:
-                hits.append(cam.marker_on_plane(m, C.ADAPTER_HEIGHT))
+                h = cam.marker_on_plane(m, C.ADAPTER_HEIGHT)
+                if math.hypot(h[0], h[1]) <= REACH:          # ignore far-away marker 0s
+                    hits.append(h)
             await asyncio.sleep(0.2)
     if cam is None:
         raise RuntimeError("no camera fit: anchors not in view")
     if not hits:
-        raise RuntimeError(f"adapter marker {C.ADAPTER_ARUCO_ID} not seen in {frames} frames "
+        raise RuntimeError(f"adapter marker {C.ADAPTER_ARUCO_ID} not seen within {REACH} m in {frames} frames "
                            f"(it is small from the side camera: turn it to face the camera, or move it closer)")
     x = statistics.median(h[0] for h in hits)
     y = statistics.median(h[1] for h in hits)
@@ -75,7 +79,53 @@ def pre_grip(x: float, y: float, yaw: float):
     return skills.tool_target(hover, jy), jy
 
 
-async def main(move: bool) -> int:
+async def scan_with_wrist(span: float = 0.4, speed: float = 0.15):
+    """Sweep the pan from 'ready'; when the WRIST sees the adapter + >= 1 anchor in one frame,
+    locate the adapter from that frame (camera pose from the anchor). Returns hits list."""
+    from charger import stance
+    hits = []
+    async with Robot.connect() as robot:
+        if (await robot.state()).mode.value == "disabled":
+            print("arming (support the arm) ...")
+            await robot.enable()
+        print("-> ready"); await stance.ready(robot)
+        base = list((await robot.state()).measured_joints)
+        for target in (base[0] - span, base[0] + span, base[0]):
+            q = list(base); q[0] = target
+            print(f"-> pan {target:+.2f} rad (scanning with the wrist camera)")
+            move = asyncio.create_task(robot.move_joints(q, speed=speed))
+            while not move.done():
+                img = cv2.imdecode(np.frombuffer(await robot.camera_jpeg(C.WRIST_CAMERA, tries=1), np.uint8),
+                                   cv2.IMREAD_COLOR)
+                found = detect_markers(img)
+                ids = sorted(found)
+                if C.ADAPTER_ARUCO_ID in found and any(i in C.ANCHORS for i in found):
+                    try:
+                        cam = TableCamera.fit(img, C.ANCHORS, C.ANCHOR_SIZE, min_anchors=1,
+                                              hfov_deg=WRIST_HFOV_DEG, found=found)
+                        h = cam.marker_on_plane(found[C.ADAPTER_ARUCO_ID], C.ADAPTER_HEIGHT)
+                        hits.append(h)
+                        print(f"   wrist sees {ids}: adapter at {team(h[0], h[1])} (fit err {cam.error_px:.1f}px)")
+                    except RuntimeError as e:
+                        print(f"   wrist sees {ids}: fit failed ({e})")
+                else:
+                    print(f"   wrist sees {ids or '-'}")
+                await asyncio.sleep(0.3)
+            await move
+    return hits
+
+
+async def main(move: bool, scan: bool = False) -> int:
+    if scan:
+        hits = await scan_with_wrist()
+        if not hits:
+            print("wrist never saw the adapter together with a table marker. Place the adapter near "
+                  "marker 12/11 so both fit in the wrist view at 'ready' height.")
+            return 1
+        xs, ys = [h[0] for h in hits], [h[1] for h in hits]
+        x, y = statistics.median(xs), statistics.median(ys)
+        print(f"WRIST estimate from {len(hits)} frames: {team(x, y)} "
+              f"(spread {max(math.hypot(a - x, b - y) for a, b in zip(xs, ys)) * 1000:.0f} mm)")
     cam, (x, y, yaw), n, spread = await locate_adapter()
     p = cam.position
     print(f"camera fit: anchors {cam.anchors_used}, error {cam.error_px:.2f} px, camera at "
@@ -107,8 +157,10 @@ async def main(move: bool) -> int:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--move", action="store_true", help="actually move the arm (default: dry run)")
+    ap.add_argument("--scan", action="store_true", help="sweep the arm and locate with the wrist camera (arm moves!)")
+    a = ap.parse_args()
     try:
-        raise SystemExit(asyncio.run(main(ap.parse_args().move)))
+        raise SystemExit(asyncio.run(main(a.move, a.scan)))
     except RuntimeError as e:
         raise SystemExit(f"cannot align: {e}")
     except KeyboardInterrupt:

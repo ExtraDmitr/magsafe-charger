@@ -25,7 +25,17 @@ import numpy as np
 
 from .table import Marker, detect_markers
 
+
+def detect_markers_upscaled(image: np.ndarray, scale: int = 2) -> dict[int, Marker]:
+    """detect_markers on an enlarged copy (finds ~15 px markers), coordinates mapped back."""
+    big = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    out = {}
+    for k, m in detect_markers(big).items():
+        out[k] = Marker(m.id, (m.center_px[0] / scale, m.center_px[1] / scale), m.yaw_px, m.corners / scale)
+    return out
+
 D435_HFOV_DEG = 69.4                 # RGB sensor, Intel datasheet (guess for our unit)
+WRIST_HFOV_DEG = 75.0                # wrist cam (HBVCAM): GUESS, not measured
 
 
 def intrinsics(width: int, height: int, hfov_deg: float = D435_HFOV_DEG) -> np.ndarray:
@@ -56,12 +66,13 @@ class TableCamera:
     orientation: dict[int, tuple[int, int]]
 
     @classmethod
-    def fit(cls, image: np.ndarray, anchors: dict[int, tuple[float, float]], size: float) -> "TableCamera":
-        found = detect_markers(image)
+    def fit(cls, image: np.ndarray, anchors: dict[int, tuple[float, float]], size: float, *,
+            min_anchors: int = 2, hfov_deg: float = D435_HFOV_DEG, found=None) -> "TableCamera":
+        found = detect_markers(image) if found is None else found
         ids = [i for i in anchors if i in found]
-        if len(ids) < 2:
-            raise RuntimeError(f"need >= 2 anchors in view, saw {sorted(found)}; anchors {sorted(anchors)}")
-        K = intrinsics(image.shape[1], image.shape[0])
+        if len(ids) < min_anchors:
+            raise RuntimeError(f"need >= {min_anchors} anchors in view, saw {sorted(found)}; anchors {sorted(anchors)}")
+        K = intrinsics(image.shape[1], image.shape[0], hfov_deg)
         img_pts = np.concatenate([found[i].corners for i in ids]).astype(np.float64)
         best = None
         for ups in itertools.product(UPS, repeat=len(ids)):

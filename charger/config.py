@@ -95,12 +95,14 @@ def from_pan_axis(right_cm: float, forward_cm: float) -> tuple[float, float]:
 # Measured 2026-11-29 ~14:30 on the real table (L shape 12-11-13, 20 cm sides).
 # 14 closes the square; place it, check it in scripts/live_view.py, then re-measure all four.
 # The overview camera must see all four at once (the homography needs 4 centres).
-ANCHORS = {
+REAL_ANCHORS = {
     12: from_pan_axis(10, 15),
     11: from_pan_axis(10, 35),
     13: from_pan_axis(-10, 35),
     14: from_pan_axis(-10, 15),    # proposed, not placed yet
 }
+SIM_ANCHORS = {10: (0.32, 0.22), 11: (0.32, -0.22), 12: (0.05, 0.22), 13: (0.05, -0.22)}  # sim scene
+ANCHORS = SIM_ANCHORS if SIM else REAL_ANCHORS
 ANCHOR_SIZE = 0.030
 TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # written by test_04
 CHECKER_SQUARES = 8                 # inner corners = squares - 1

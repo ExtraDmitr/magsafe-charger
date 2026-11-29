@@ -43,7 +43,7 @@ from charger.station import MotionError, Robot  # noqa: E402
 
 REF = ROOT / "calib" / ("align_ref_sim.json" if C.SIM else "align_ref.json")   # sim never overwrites real
 STEP_MAX = 0.010          # m per servo step
-PROBE = 0.008             # m test move for the image Jacobian
+PROBE = 0.005             # m test move for the image Jacobian (small: keep the marker in view)
 
 
 async def wrist_marker(robot: Robot, frames: int = 5):
@@ -76,7 +76,7 @@ async def move_xy(robot: Robot, x: float, y: float, z: float, yaw: float):
     await robot.move_to((x, y, z), approach="down", jaw_yaw=yaw, speed=C.SPEED_SLOW, allow_limited=True)
 
 
-PAN_SEARCH = (0.0, -0.25, 0.25, -0.5, 0.5)    # rad around the current pan
+PAN_SEARCH = (0.0, -0.2, 0.2, -0.35, 0.35)    # rad around the current pan (+-0.5 hit the wires)
 SURVEY_LIFT = -0.25                          # shoulder_lift change for the higher survey view (negative = up)
 
 

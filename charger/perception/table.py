@@ -33,9 +33,20 @@ def decode(jpeg: bytes) -> np.ndarray:
     return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
 
 
+def _params() -> "cv2.aruco.DetectorParameters":
+    p = cv2.aruco.DetectorParameters()
+    # Close-up markers (the adapter seen by the wrist camera fills ~240 px) need a larger
+    # adaptive-threshold window than the default 23 px, or their big cells never binarise.
+    p.adaptiveThreshWinSizeMax = 53
+    return p
+
+
+DETECTOR_PARAMS = _params()
+
+
 def detect_markers(image: np.ndarray) -> dict[int, Marker]:
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
-    corners, ids, _ = cv2.aruco.ArucoDetector(DICT, cv2.aruco.DetectorParameters()).detectMarkers(gray)
+    corners, ids, _ = cv2.aruco.ArucoDetector(DICT, DETECTOR_PARAMS).detectMarkers(gray)
     found = {}
     for c, i in zip(corners if ids is not None else [], ids.ravel() if ids is not None else []):
         c = c.reshape(4, 2)

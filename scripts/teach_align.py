@@ -76,6 +76,55 @@ async def move_xy(robot: Robot, x: float, y: float, z: float, yaw: float):
     await robot.move_to((x, y, z), approach="down", jaw_yaw=yaw, speed=C.SPEED_SLOW, allow_limited=True)
 
 
+PAN_SEARCH = (0.0, -0.25, 0.25, -0.5, 0.5)    # rad around the current pan
+SURVEY_LIFT = -0.25                          # shoulder_lift change for the higher survey view (negative = up)
+
+
+async def search(robot: Robot) -> bool:
+    """Neither camera sees the adapter: sweep the pan at this height, then from a higher
+    'survey' pose. On a hit, return to this height at that pan (so the servo can take over)."""
+    base = list((await robot.state()).measured_joints)
+    for lift in (0.0, SURVEY_LIFT):
+        for dp in PAN_SEARCH:
+            q = list(base); q[0] += dp; q[1] += lift
+            print(f"search: pan {q[0]:+.2f}{' (survey, higher)' if lift else ''} ...")
+            await robot.move_joints(q, speed=C.SPEED_SLOW)
+            if await wrist_marker(robot, frames=3) is not None:
+                print("search: wrist sees the adapter")
+                if lift:                               # back down to the reference height, same pan
+                    q[1] = base[1]
+                    await robot.move_joints(q, speed=C.SPEED_SLOW)
+                return True
+    print("search: adapter not found; back to the start pose")
+    await robot.move_joints(base, speed=C.SPEED_SLOW)
+    return False
+
+
+async def pan_centre(robot: Robot, target_px: np.ndarray, step: float = 0.04, near_px: float = 160) -> bool:
+    """After a search hit the marker sits at the image edge: turn the pan in small steps (direction
+    learned from the first step) until the marker is within near_px of the reference spot."""
+    w = await wrist_marker(robot)
+    if w is None:
+        return False
+    e = float(np.linalg.norm(np.array(w[:2]) - target_px))
+    direction = 1.0
+    for _ in range(10):
+        if e <= near_px:
+            return True
+        q = list((await robot.state()).measured_joints); q[0] += direction * step
+        await robot.move_joints(q, speed=C.SPEED_SLOW)
+        w2 = await wrist_marker(robot)
+        e2 = float(np.linalg.norm(np.array(w2[:2]) - target_px)) if w2 else float("inf")
+        if e2 > e:                        # wrong way (or lost): undo and turn the other way
+            q[0] -= direction * step
+            await robot.move_joints(q, speed=C.SPEED_SLOW)
+            direction = -direction
+        else:
+            e = e2
+        print(f"pan-centre: marker {e:.0f} px from the reference spot")
+    return e <= near_px
+
+
 async def record() -> int:
     async with Robot.connect() as robot:
         await armed(robot)
@@ -133,32 +182,49 @@ async def align(tol_px: float, coarse: bool) -> int:
             t = list((await robot.state()).tool.position)
             w0 = await wrist_marker(robot)
             if w0 is None:
-                print("wrist camera does not see marker 0 either: move the arm/adapter so the wrist sees it "
-                      "(or park the arm so the overview sees it), then retry. Holding."); return 1
-            # probe: image Jacobian J (px per m) from two small test moves
+                print("wrist camera does not see marker 0: searching (pan sweep, then a higher survey view)")
+                if not await search(robot):
+                    print("not found: place the adapter in front of the arm and retry. Holding."); return 1
+                if not await pan_centre(robot, target_px):
+                    print("found, but couldn't bring it near the reference spot: holding."); return 1
+                t = list((await robot.state()).tool.position)
+                w0 = await wrist_marker(robot)
+                if w0 is None:
+                    print("seen during the search but not from the alignment height: holding."); return 1
+            # probe: image Jacobian J (px per m) for two test moves along the ARM's own directions:
+            # radial (out from the base) and tangential (around it). World x/y probes get limited
+            # by the down-pointing reach when the arm is turned, and come out nearly parallel.
+            phi = math.atan2(t[1], t[0])
+            U = np.array([[math.cos(phi), -math.sin(phi)], [math.sin(phi), math.cos(phi)]])   # cols: radial, tangential
             J = np.zeros((2, 2))
             for k in range(2):
-                d = [0.0, 0.0]; d[k] = PROBE
+                d = U[:, k] * PROBE
                 await move_xy(robot, t[0] + d[0], t[1] + d[1], z, yaw)
                 w1 = await wrist_marker(robot)
                 if w1 is None:
                     print("marker lost during the probe: stop (holding)."); return 1
                 J[:, k] = (np.array(w1[:2]) - np.array(w0[:2])) / PROBE
                 await move_xy(robot, t[0], t[1], z, yaw)
-            print(f"image Jacobian (px/mm): {np.round(J / 1000, 2).tolist()}")
-            if abs(np.linalg.det(J)) < 1e-3:
-                print("Jacobian degenerate (marker barely moved): stop."); return 1
+            print(f"image Jacobian (px/mm, radial, tangential): {np.round(J / 1000, 2).tolist()}")
+            if np.linalg.cond(J) > 8:
+                print(f"probe moves too similar (condition {np.linalg.cond(J):.0f}): the arm can't move freely "
+                      "here; holding."); return 1
+            prev = None
             for i in range(8):
                 w = await wrist_marker(robot)
                 if w is None:
                     print("marker lost: stop (holding)."); return 1
                 err = np.array(w[:2]) - target_px
+                e = float(np.linalg.norm(err))
                 print(f"step {i}: marker off by ({err[0]:+.0f}, {err[1]:+.0f}) px")
-                if np.linalg.norm(err) <= tol_px:
+                if e <= tol_px:
                     tt = await robot.tool_position()
                     print(f"ALIGNED: tool {tuple(round(v, 3) for v in tt)}. Holding at pre-grip.")
                     return 0
-                dxy = -np.linalg.solve(J, err)
+                if prev is not None and e > prev * 1.1:
+                    print("error growing: stop (holding) rather than chase."); return 1
+                prev = e
+                dxy = U @ (-np.linalg.solve(J, err))
                 n = np.linalg.norm(dxy)
                 if n > STEP_MAX:
                     dxy *= STEP_MAX / n

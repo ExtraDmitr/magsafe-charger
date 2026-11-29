@@ -146,6 +146,20 @@ async def _play(ctx: Ctx):
     ctx.reply(f"Done: {ctx.arg}.")
 
 
+@command("home", "fixed rest stance: folded to the left of the base, off the stops")
+async def _home(ctx: Ctx):
+    from .. import stance
+    await stance.rest(ctx.robot)
+    ctx.reply("At rest (home).")
+
+
+@command("ready", "ready stance: jaws open, pointing down above the dock")
+async def _ready(ctx: Ctx):
+    from .. import stance
+    await stance.ready(ctx.robot)
+    ctx.reply("Ready above the dock.")
+
+
 @command("park", "move to the park pose, out of the way")
 async def _park(ctx: Ctx):
     await skills.park(ctx.robot)

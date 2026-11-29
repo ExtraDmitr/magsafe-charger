@@ -256,19 +256,27 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
             # probe: image Jacobian J (px per m) for two test moves along the ARM's own directions:
             # radial (out from the base) and tangential (around it). World x/y probes get limited
             # by the down-pointing reach when the arm is turned, and come out nearly parallel.
+            e0 = float(np.linalg.norm(np.array(w0[:2]) - target_px))
+            if e0 <= tol_px:
+                print(f"already aligned (marker {e0:.0f} px from the reference).")
+                return await grab_from_aligned(robot, ref) if grab else 0
             phi = math.atan2(t[1], t[0])
             U = np.array([[math.cos(phi), -math.sin(phi)], [math.sin(phi), math.cos(phi)]])   # cols: radial, tangential
             J = np.zeros((2, 2))
             for k in range(2):
-                d = U[:, k] * PROBE
+                step = -PROBE if k == 0 else PROBE           # radial probe INWARD: never reach-limited
+                d = U[:, k] * step
                 await move_xy(robot, t[0] + d[0], t[1] + d[1], z, yaw)
                 w1 = await wrist_marker(robot)
                 if w1 is None:
                     print("marker lost during the probe: stop (holding)."); return 1
-                J[:, k] = (np.array(w1[:2]) - np.array(w0[:2])) / PROBE
+                J[:, k] = (np.array(w1[:2]) - np.array(w0[:2])) / step
                 await move_xy(robot, t[0], t[1], z, yaw)
             print(f"image Jacobian (px/mm, radial, tangential): {np.round(J / 1000, 2).tolist()}")
             if np.linalg.cond(J) > 8:
+                if e0 <= 40:
+                    print(f"probe moves too similar, but the marker is only {e0:.0f} px off: close enough.")
+                    return await grab_from_aligned(robot, ref) if grab else 0
                 print(f"probe moves too similar (condition {np.linalg.cond(J):.0f}): the arm can't move freely "
                       "here; holding."); return 1
             prev = None

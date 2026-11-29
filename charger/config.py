@@ -83,7 +83,24 @@ OVERHEAD_CAMERA_POS = (0.17, 0.0, 0.70)
 OVERHEAD_CAMERA_FOVY_DEG = 45
 # ArUco 4x4 anchors taped flat at measured table points (id -> x, y). Overhead camera must
 # see all four. Measure from the arm base centre with a tape measure on the day.
-ANCHORS = {10: (0.32, 0.22), 11: (0.32, -0.22), 12: (0.05, 0.22), 13: (0.05, -0.22)}
+PAN_AXIS_X = 0.0388   # RUA: the shoulder_pan axis is 3.88 cm forward of the base origin (station state)
+
+
+def from_pan_axis(right_cm: float, forward_cm: float) -> tuple[float, float]:
+    """Team measuring convention -> RUA world (x forward, y LEFT, metres, origin under base).
+    Measure with a tape from the shoulder_pan axis: right = +, forward = +."""
+    return (PAN_AXIS_X + forward_cm / 100.0, -right_cm / 100.0)
+
+
+# Measured 2026-11-29 ~14:30 on the real table (L shape 12-11-13, 20 cm sides).
+# 14 closes the square; place it, check it in scripts/live_view.py, then re-measure all four.
+# The overview camera must see all four at once (the homography needs 4 centres).
+ANCHORS = {
+    12: from_pan_axis(10, 15),
+    11: from_pan_axis(10, 35),
+    13: from_pan_axis(-10, 35),
+    14: from_pan_axis(-10, 15),    # proposed, not placed yet
+}
 ANCHOR_SIZE = 0.030
 TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # written by test_04
 CHECKER_SQUARES = 8                 # inner corners = squares - 1

@@ -88,11 +88,11 @@ async def lift(robot: Robot, dz: float = 0.04):
 
 
 async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_camera: bool = True,
-               nudge=(0.0, 0.0)) -> int:
+               nudge=(0.0, 0.0), until: str = "dock") -> int:
     missing = [n for n in NEEDED if poses.get(n) is None]
     if missing:
         print(f"teach these poses first (scripts/teach_poses.py): {', '.join(missing)}"); return 1
-    todo = STEPS[STEPS.index(start):]
+    todo = STEPS[STEPS.index(start):STEPS.index(until) + 1]
     if "grab" in todo:
         import teach_align as T
         print("== grab (vision)")
@@ -117,7 +117,13 @@ async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_cam
                 else:
                     print("   (no phone marker / --taught-place: using the taught PhonePlace)")
                     await goto(robot, "PhonePlace")
-                await robot.gripper(C.GRIPPER_RELEASE); await asyncio.sleep(0.5)
+                for attempt in range(2):
+                    rep = await robot.gripper(C.GRIPPER_RELEASE); await asyncio.sleep(0.8)
+                    g = (await robot.state()).gripper_opening
+                    print(f"   release: {rep.outcome} {rep.detail or ''} -> gripper reads {g:.2f}")
+                    if g > 0.3:
+                        break
+                await lift(robot)
                 await goto(robot, "PhoneAbove")
                 print("   charger on the phone (watch Telegram for 'Phone A: charging')")
             if "wait" in todo:
@@ -145,6 +151,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--wait", type=float, default=20.0)
     ap.add_argument("--from-step", default="grab", choices=STEPS)
+    ap.add_argument("--until", default="dock", choices=STEPS, help="last step to run")
     ap.add_argument("--tilt", type=float, default=0.20, help="peel: wrist_flex change (flip sign if the wrong edge lifts)")
     ap.add_argument("--peel-lift", type=float, default=-0.15, help="peel: shoulder_lift change (negative = up)")
     ap.add_argument("--taught-place", action="store_true", help="place at the taught PhonePlace (no camera)")
@@ -159,6 +166,6 @@ if __name__ == "__main__":
         raise SystemExit(0)
     try:
         raise SystemExit(asyncio.run(main(a.wait, a.from_step, a.tilt, a.peel_lift, not a.taught_place,
-                                          tuple(a.place_nudge))))
+                                          tuple(a.place_nudge), a.until)))
     except KeyboardInterrupt:
         raise SystemExit(130)

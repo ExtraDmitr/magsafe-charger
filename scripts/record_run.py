@@ -28,6 +28,7 @@ from charger.perception.pnp import TableCamera, detect_markers_upscaled  # noqa:
 from charger.perception.table import detect_markers  # noqa: E402
 
 OUT = ROOT.parent.parent / "data" / "magsafe_charger" / "runs" / time.strftime("%Y%m%d_%H%M%S")
+SAVE_OVERVIEW = "--overview" in sys.argv
 
 
 async def main():
@@ -42,7 +43,10 @@ async def main():
             row = {"t": round(time.time(), 2), "mode": a.mode.value, "grip": a.gripper_opening,
                    "tool": [round(v, 4) for v in a.tool.position] if a.tool else None, "ov": {}, "wr": []}
             try:
-                img = cv2.imdecode(np.frombuffer((await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg, np.uint8), cv2.IMREAD_COLOR)
+                oj = (await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg
+                img = cv2.imdecode(np.frombuffer(oj, np.uint8), cv2.IMREAD_COLOR)
+                if SAVE_OVERVIEW and n % 2 == 0:
+                    (OUT / f"overview_{n:04d}.jpg").write_bytes(oj)     # local only; contains people
                 for k, m in detect_markers_upscaled(img).items():
                     if k in (0, 1, 2):
                         z = C.ADAPTER_HEIGHT if k == 0 else C.PHONE_SIZE[2]

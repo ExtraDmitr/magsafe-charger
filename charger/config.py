@@ -32,7 +32,7 @@ SAFE_HEIGHT = 0.07                   # travel height. Pointing straight down onl
 # Gripper opening as RUA sees it: 0 = closed, 1 = open (= 1.5 rad on the SO-101 profile).
 # v5 needs ~0.9 rad to swing the long moving key clear: 0.9 / 1.5 = 0.6.
 GRIPPER_RELEASE = 0.6
-GRIPPER_HOLD = 0.0
+GRIPPER_HOLD = 0.10   # just inside the adapter (reads ~0.13): 0.0 stalls the servo and overheats it
 PEEL_TILT = 0.35                    # rad of wrist_flex (~20 deg) that lifts one edge first
 PEEL_LIFT = -0.12                   # rad of shoulder_lift (negative = up) after the tilt
 SIDE_SLIDE = 0.014                  # park this far toward the fixed jaw, then slide on/off the key

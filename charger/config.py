@@ -103,7 +103,7 @@ REAL_ANCHORS = {
 }
 SIM_ANCHORS = {10: (0.32, 0.22), 11: (0.32, -0.22), 12: (0.05, 0.22), 13: (0.05, -0.22)}  # sim scene
 ANCHORS = SIM_ANCHORS if SIM else REAL_ANCHORS
-ANCHOR_SIZE = 0.030
+ANCHOR_SIZE = 0.030                 # black square side, measured on the real table markers (30 mm)
 TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # written by test_04
 CHECKER_SQUARES = 8                 # inner corners = squares - 1
 CHECKER_SQUARE_M = 0.025

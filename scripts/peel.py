@@ -33,7 +33,7 @@ async def main(down: float, tilt: float, lift: float, prefix: str, grab_only: bo
             if (await robot.state()).mode.value == "disabled":
                 print("arming (support the arm) ...")
                 await robot.enable()
-            async with motions.record_keyframes(robot, prefix):
+            async with motions.record_keyframes(robot, "grab" if grab_only else prefix):
                 if down > 0:
                     s = await robot.state(); t = s.tool.position
                     print(f"down {down*100:.1f} cm onto the adapter ...")

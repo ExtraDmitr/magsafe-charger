@@ -115,10 +115,15 @@ async def align(tol_px: float, coarse: bool) -> int:
     target_px = np.array([rw["cx"], rw["cy"]])
     if coarse:
         import align_adapter as A
-        cam, (ox, oy, _), n, _ = await A.locate_adapter()
-        br, bf = ref.get("overview_bias_cm", [0.0, 0.0])
-        cx, cy = ox + bf / 100, oy - br / 100
-        print(f"coarse: overview + bias -> tool to x={cx:.3f} y={cy:+.3f} z={z:.3f}")
+        try:
+            cam, (ox, oy, _), n, _ = await A.locate_adapter()
+            br, bf = ref.get("overview_bias_cm", [0.0, 0.0])
+            cx, cy = ox + bf / 100, oy - br / 100
+            print(f"coarse: overview + bias -> tool to x={cx:.3f} y={cy:+.3f} z={z:.3f}")
+        except RuntimeError as e:
+            # Typical: the gripper hangs over the adapter and hides it from the side camera.
+            print(f"overview can't locate the adapter ({str(e)[:70]}...): trying the wrist camera directly")
+            coarse = False
     async with Robot.connect() as robot:
         try:
             await armed(robot)
@@ -128,7 +133,8 @@ async def align(tol_px: float, coarse: bool) -> int:
             t = list((await robot.state()).tool.position)
             w0 = await wrist_marker(robot)
             if w0 is None:
-                print("wrist camera does not see marker 0 after the coarse move: stop (holding)."); return 1
+                print("wrist camera does not see marker 0 either: move the arm/adapter so the wrist sees it "
+                      "(or park the arm so the overview sees it), then retry. Holding."); return 1
             # probe: image Jacobian J (px per m) from two small test moves
             J = np.zeros((2, 2))
             for k in range(2):

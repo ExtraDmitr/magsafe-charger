@@ -103,6 +103,10 @@ REAL_ANCHORS = {
 }
 SIM_ANCHORS = {10: (0.32, 0.22), 11: (0.32, -0.22), 12: (0.05, 0.22), 13: (0.05, -0.22)}  # sim scene
 ANCHORS = SIM_ANCHORS if SIM else REAL_ANCHORS
+# Measured bias of the side camera's table positions, team convention (right +, forward +) in cm:
+# what to ADD to the camera's estimate to get the true position. Fit from 2 anchors + a guessed
+# lens, so it drifts away from markers 12/11. Update after each tape check.
+OVERVIEW_CORRECTION_CM = (0.0, 0.0)
 ANCHOR_SIZE = 0.030                 # black square side, measured on the real table markers (30 mm)
 TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # written by test_04
 CHECKER_SQUARES = 8                 # inner corners = squares - 1

@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 REACH = 0.45            # m from the base origin: farther "adapter" detections are other markers
+POSE_FILE = Path(__file__).resolve().parent.parent / "calib" / "overview_pose.json"   # fixed camera
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CHARGER_SIM", "0")
@@ -59,8 +60,24 @@ async def locate_adapter(frames: int = 15):
                 if math.hypot(h[0], h[1]) <= REACH:          # ignore far-away marker 0s
                     hits.append(h)
             await asyncio.sleep(0.2)
-    if cam is None:
-        raise RuntimeError("no camera fit: anchors not in view")
+    if cam is not None:
+        cam.save(POSE_FILE)                  # camera doesn't move: reuse when the arm hides anchors
+    elif POSE_FILE.exists():
+        cam = TableCamera.load(POSE_FILE)
+        print(f"anchors hidden (arm in the way?): using the saved camera pose {POSE_FILE.name}")
+        # re-detect the adapter with the saved pose
+        async with StationClient() as st:
+            for _ in range(frames):
+                img = cv2.imdecode(np.frombuffer((await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg, np.uint8),
+                                   cv2.IMREAD_COLOR)
+                m = detect_markers_upscaled(img).get(C.ADAPTER_ARUCO_ID)
+                if m is not None:
+                    h = cam.marker_on_plane(m, C.ADAPTER_HEIGHT)
+                    if math.hypot(h[0], h[1]) <= REACH:
+                        hits.append(h)
+                await asyncio.sleep(0.2)
+    else:
+        raise RuntimeError("no camera fit: anchors not in view and no saved pose (park the arm away, run again)")
     if not hits:
         raise RuntimeError(f"adapter marker {C.ADAPTER_ARUCO_ID} not seen within {REACH} m in {frames} frames "
                            f"(it is small from the side camera: turn it to face the camera, or move it closer)")
@@ -69,6 +86,13 @@ async def locate_adapter(frames: int = 15):
     yaw = math.atan2(statistics.median(math.sin(h[2]) for h in hits), statistics.median(math.cos(h[2]) for h in hits))
     spread = max(math.hypot(h[0] - x, h[1] - y) for h in hits)
     return cam, (x, y, yaw), len(hits), spread
+
+
+def corrected(x: float, y: float, right_cm: float = 0.0, forward_cm: float = 0.0) -> tuple[float, float]:
+    """Apply the overview bias (config) + a one-off nudge, both in team convention (cm)."""
+    r = C.OVERVIEW_CORRECTION_CM[0] + right_cm
+    f = C.OVERVIEW_CORRECTION_CM[1] + forward_cm
+    return x + f / 100.0, y - r / 100.0
 
 
 def pre_grip(x: float, y: float, yaw: float):
@@ -115,7 +139,7 @@ async def scan_with_wrist(span: float = 0.4, speed: float = 0.15):
     return hits
 
 
-async def main(move: bool, scan: bool = False) -> int:
+async def main(move: bool, scan: bool = False, nudge=(0.0, 0.0)) -> int:
     if scan:
         hits = await scan_with_wrist()
         if not hits:
@@ -127,11 +151,14 @@ async def main(move: bool, scan: bool = False) -> int:
         print(f"WRIST estimate from {len(hits)} frames: {team(x, y)} "
               f"(spread {max(math.hypot(a - x, b - y) for a, b in zip(xs, ys)) * 1000:.0f} mm)")
     cam, (x, y, yaw), n, spread = await locate_adapter()
+    raw = (x, y)
+    x, y = corrected(x, y, *nudge)
     p = cam.position
     print(f"camera fit: anchors {cam.anchors_used}, error {cam.error_px:.2f} px, camera at "
           f"({p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}) m")
     print(f"adapter: RUA x={x:.3f} y={y:+.3f} yaw={math.degrees(yaw):+.0f} deg   ({team(x, y)})")
-    print(f"         seen in {n} frames, spread {spread * 1000:.1f} mm")
+    print(f"         seen in {n} frames, spread {spread * 1000:.1f} mm; camera said {team(*raw)}, "
+          f"correction {C.OVERVIEW_CORRECTION_CM} + nudge {nudge} cm (right, forward)")
     target, jy = pre_grip(x, y, yaw)
     print(f"pre-grip tool target: x={target[0]:.3f} y={target[1]:+.3f} z={target[2]:.3f}  jaw yaw {math.degrees(jy):+.0f} deg")
     if not move:
@@ -158,9 +185,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--move", action="store_true", help="actually move the arm (default: dry run)")
     ap.add_argument("--scan", action="store_true", help="sweep the arm and locate with the wrist camera (arm moves!)")
+    ap.add_argument("--nudge-right", type=float, default=0.0, help="cm to add to the estimate (right +)")
+    ap.add_argument("--nudge-forward", type=float, default=0.0, help="cm to add to the estimate (forward +)")
     a = ap.parse_args()
     try:
-        raise SystemExit(asyncio.run(main(a.move, a.scan)))
+        raise SystemExit(asyncio.run(main(a.move, a.scan, (a.nudge_right, a.nudge_forward))))
     except RuntimeError as e:
         raise SystemExit(f"cannot align: {e}")
     except KeyboardInterrupt:

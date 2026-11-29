@@ -92,6 +92,22 @@ class TableCamera:
         err, rvec, tvec, orient = best
         return cls(K, rvec, tvec, err, ids, orient)
 
+    def save(self, path) -> None:
+        import json
+        from pathlib import Path
+        Path(path).write_text(json.dumps({
+            "K": self.K.tolist(), "rvec": self.rvec.ravel().tolist(), "tvec": self.tvec.ravel().tolist(),
+            "error_px": self.error_px, "anchors_used": self.anchors_used,
+            "orientation": {str(k): v for k, v in self.orientation.items()}}, indent=1))
+
+    @classmethod
+    def load(cls, path) -> "TableCamera":
+        import json
+        from pathlib import Path
+        d = json.loads(Path(path).read_text())
+        return cls(np.array(d["K"]), np.array(d["rvec"]).reshape(3, 1), np.array(d["tvec"]).reshape(3, 1),
+                   d["error_px"], d["anchors_used"], {int(k): tuple(v) for k, v in d["orientation"].items()})
+
     @property
     def position(self) -> np.ndarray:
         """Camera centre in the table/world frame (m)."""

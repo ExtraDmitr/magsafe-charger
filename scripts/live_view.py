@@ -26,7 +26,7 @@ from hebbian_rua.client.station_client import StationClient  # noqa: E402
 from charger import config as C  # noqa: E402
 from charger.perception.table import detect_markers  # noqa: E402
 
-PORT = 8095
+PORT = int(os.environ.get("LIVE_VIEW_PORT", "8095"))
 CAMS = [C.OVERHEAD_CAMERA, C.WRIST_CAMERA]
 latest: dict[str, bytes] = {}
 

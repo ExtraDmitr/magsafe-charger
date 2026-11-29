@@ -31,6 +31,7 @@ os.environ.setdefault("CHARGER_SIM", "0")
 from charger import config as C, poses, stance  # noqa: E402
 from charger.station import MotionError, Robot  # noqa: E402
 
+HOVER = 0.0          # --hover: stop this far above the place height (aim check, no release)
 STEPS = ["grab", "carry", "place", "wait", "peel", "dock"]
 NEEDED = ["PhoneAbove", "PhonePlace", "DockPlace"]
 
@@ -73,7 +74,7 @@ async def place_on_target(robot: Robot, target_xy, adapter_minus_tool):
     to the taught PhonePlace height."""
     s = await robot.state(); t = s.tool.position
     tx, ty = target_xy[0] - adapter_minus_tool[0], target_xy[1] - adapter_minus_tool[1]
-    z_place = poses.get("PhonePlace").tool_xyz[2]
+    z_place = poses.get("PhonePlace").tool_xyz[2] + HOVER
     print(f"   tool -> ({tx:.3f}, {ty:+.3f}) at z {t[2]:.3f}, then down to {z_place:.3f}")
     for z in (t[2], z_place):
         r = await robot.moving.move_to_pose([tx, ty, z], None, max_joint_speed=C.MAX_SPEED)
@@ -114,6 +115,9 @@ async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_cam
                     tgt = (tgt[0] + nudge[1] / 100.0, tgt[1] - nudge[0] / 100.0)   # nudge (right, forward) cm
                     print(f"   camera: MagSafe centre at right {-tgt[1]*100:+.1f}, forward {(tgt[0]-C.PAN_AXIS_X)*100:.1f} cm (nudge {nudge})")
                     await place_on_target(robot, tgt, adapter_minus_tool)
+                    if HOVER:
+                        print("   HOVER: holding above the target. Look: how many cm (right, forward) is the adapter off "
+                              "the phone centre? Then rerun with --place-nudge adjusted."); return 0
                 else:
                     print("   (no phone marker / --taught-place: using the taught PhonePlace)")
                     await goto(robot, "PhonePlace")
@@ -158,9 +162,13 @@ if __name__ == "__main__":
     ap.add_argument("--place-nudge", type=float, nargs=2, default=(0.0, 0.0), metavar=("RIGHT_CM", "FORWARD_CM"),
                     help="shift the camera place target (team convention, cm)")
     ap.add_argument("--show-target", action="store_true", help="only print the camera's MagSafe target, no motion")
+    ap.add_argument("--hover", type=float, default=0.0, help="aim check: stop this many cm above, no release")
     a = ap.parse_args()
+    HOVER = a.hover / 100.0
     if a.show_target:
         t = asyncio.run(phone_target())
+        if t is not None:
+            t = (t[0] + a.place_nudge[1] / 100.0, t[1] - a.place_nudge[0] / 100.0)
         print("no phone marker seen" if t is None else
               f"MagSafe centre: right {-t[1]*100:+.1f} cm, forward {(t[0]-C.PAN_AXIS_X)*100:.1f} cm (RUA x={t[0]:.3f} y={t[1]:+.3f})")
         raise SystemExit(0)

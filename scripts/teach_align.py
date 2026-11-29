@@ -281,10 +281,20 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
                       "here; holding."); return 1
             prev = None
             best = (e0, list((await robot.state()).tool.position))     # best (error, tool xyz) so far
-            for i in range(8):
+            half = False
+            for i in range(10):
                 w = await wrist_marker(robot)
                 if w is None:
-                    print("marker lost: stop (holding)."); return 1
+                    # a step pushed the marker out of the picture: go back to the best spot seen
+                    print(f"marker out of view: back to the best spot ({best[0]:.0f} px)")
+                    await move_xy(robot, best[1][0], best[1][1], z, yaw)
+                    if best[0] <= 40:
+                        print("close enough there: gripping.")
+                        return await grab_from_aligned(robot, ref) if grab else 0
+                    if half:
+                        print("lost it twice: stop (holding)."); return 1
+                    half = True
+                    continue
                 err = np.array(w[:2]) - target_px
                 e = float(np.linalg.norm(err))
                 print(f"step {i}: marker off by ({err[0]:+.0f}, {err[1]:+.0f}) px")
@@ -305,6 +315,8 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
                 dxy = U @ (-np.linalg.solve(J, err))
                 n = np.linalg.norm(dxy)
                 cap = STEP_MAX if e < 200 else STEP_MAX * 0.6     # far off: smaller steps, keep it in view
+                if half:
+                    cap *= 0.5                                     # after losing it once: half steps
                 if n > cap:
                     dxy *= cap / n
                 cur = (await robot.state()).tool.position

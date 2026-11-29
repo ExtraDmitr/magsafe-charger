@@ -30,6 +30,7 @@ from charger import poses  # noqa: E402
 
 NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
 HELP = "commands: save NAME [note] | list | delete NAME | quit"
+LIMIT_MARGIN = 0.03          # rad: a saved pose this close to a limit gets a warning
 
 
 def load_limits(work_dir: Path) -> tuple[list[float], list[float]]:
@@ -94,7 +95,11 @@ async def ui(stdscr, server: str | None, work_dir: Path):
                                        tool_xyz=None if t is None else [round(v, 4) for v in t],
                                        note=parts[2] if len(parts) > 2 else "")
                         poses.save(parts[1], p)
-                        msg = f"saved '{parts[1]}' -> {poses.FILE.relative_to(ROOT)}"
+                        tight = [NAMES[i] for i, q in enumerate(p.joints)
+                                 if q > hi[i] - LIMIT_MARGIN or q < lo[i] + LIMIT_MARGIN]
+                        msg = f"saved '{parts[1]}' -> {poses.FILE.relative_to(ROOT)}" + (
+                            f"  WARNING at a limit: {', '.join(tight)} (re-teach a few deg inside, "
+                            "or moves/arming there will fail)" if tight else "")
                     elif parts[0] == "delete" and len(parts) >= 2:
                         msg = f"deleted '{parts[1]}'" if poses.delete(parts[1]) else f"no pose '{parts[1]}'"
                     elif parts[0] == "list":

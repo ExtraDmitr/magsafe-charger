@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import math
 import os
 import signal
@@ -63,6 +64,7 @@ STEADY = "SteadyPos"         # pose to go to right after arming (teach_poses.py:
 REST = "RestPos"             # folded on the table: start here, and come back here on quit
 START_COUNTDOWN_S = 3.0      # "support the arm" warning before the automatic ARM at start
 REST_PAUSE_S = 2.0           # pause at rest before going to steady
+WORK_DIR = Path("/tmp/rua-real")   # the station's --work-directory (arm.json has the limits)
 STEADY_SPEED = 0.3           # rad/s, slow on purpose: someone is holding the arm
 
 TRANSLATION_MPS = 0.035      # tool speed at 100% (m/s)   - ChargeShift's values
@@ -257,11 +259,62 @@ async def wait_or_abort(pad: Pad, seconds: float, *, quit_aborts: bool = True) -
     return True
 
 
+JOINT_NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
+LIMIT_MARGIN = 0.03          # rad (~1.7 deg): arm only with every joint at least this far inside
+
+
+def joint_limits() -> tuple[list[float], list[float]] | None:
+    """Calibrated limits from the station's arm.json (the same values the servos enforce)."""
+    try:
+        cfg = json.loads((WORK_DIR / "arm.json").read_text())
+        return cfg["lower_limits"], cfg["upper_limits"]
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def limit_problems(joints) -> list[str]:
+    """Joints at/past a calibrated limit. Arming there fails: the servo's own firmware pushes
+    the joint back inside its limit as torque comes on, RUA sees it move and aborts."""
+    lim = joint_limits()
+    if lim is None:
+        return []
+    out = []
+    for n, q, lo, hi in zip(JOINT_NAMES, joints, *lim):
+        if q > hi - LIMIT_MARGIN:
+            out.append(f"{n} {q:+.3f} rad is at its upper limit {hi:+.3f}: move it "
+                       f"~{math.degrees(q - hi + 2 * LIMIT_MARGIN):.0f} deg toward smaller angles")
+        elif q < lo + LIMIT_MARGIN:
+            out.append(f"{n} {q:+.3f} rad is at its lower limit {lo:+.3f}: move it "
+                       f"~{math.degrees(lo + 2 * LIMIT_MARGIN - q):.0f} deg toward larger angles")
+    return out
+
+
+async def wait_inside_limits(pad: Pad, arm) -> bool:
+    """Before arming: wait (live) until every joint is inside its limits. B aborts."""
+    shown = None
+    while True:
+        problems = limit_problems((await arm.state()).measured_joints)
+        if not problems:
+            if shown:
+                print("all joints inside their limits now.")
+            return True
+        if problems != shown:
+            print("can't arm yet, joints at their limits (move by hand, torque is off):")
+            for p in problems:
+                print("   " + p)
+            shown = problems
+        if not await wait_or_abort(pad, 0.3):
+            return False
+
+
 async def startup(pad: Pad, station: StationClient, arm_name: str) -> None:
-    """Start: countdown -> ARM -> RestPos -> wait 2 s -> SteadyPos. B aborts any step;
-    on abort or failure we fall through to the normal loop (arm by hand: D-pad down)."""
+    """Start: limits check -> countdown -> ARM -> RestPos -> wait 2 s -> SteadyPos. B aborts
+    any step; on abort or failure we fall through to the normal loop (arm by hand: D-pad down)."""
     arm = station.arm(arm_name)
     if not await is_armed(arm):
+        if not await wait_inside_limits(pad, arm):
+            print("start aborted: arm by hand with D-pad down when ready")
+            return
         print(f"ARMING in {START_COUNTDOWN_S:.0f} s: support the arm, hands steady (B aborts) ...")
         if not await wait_or_abort(pad, START_COUNTDOWN_S):
             print("start aborted: arm by hand with D-pad down when ready")
@@ -300,6 +353,12 @@ async def toggle_torque(arm) -> bool:
     Returns True when it just armed successfully."""
     state = await arm.state()
     if state.mode == ArmMode.disabled:
+        problems = limit_problems(state.measured_joints)
+        if problems:
+            print("not arming, joints at their limits (move by hand first):")
+            for p in problems:
+                print("   " + p)
+            return False
         r = await arm.enable(expected_revision=state.revision)
         if r.completed:
             print("ARMED: torque on, holding.")
@@ -457,8 +516,10 @@ if __name__ == "__main__":
                     help="take the lease from its current holder (stale lease after a crash)")
     ap.add_argument("--rest", default=REST, help="rest pose name (calib/poses.json)")
     ap.add_argument("--steady", default=STEADY, help="steady pose name (calib/poses.json)")
+    ap.add_argument("--work-directory", type=Path, default=WORK_DIR,
+                    help="the station's --work-directory (for joint limits)")
     ap.add_argument("--keep-armed", action="store_true",
                     help="on quit, stay armed at rest instead of disarming")
     a = ap.parse_args()
-    REST, STEADY = a.rest, a.steady
+    REST, STEADY, WORK_DIR = a.rest, a.steady, a.work_directory
     asyncio.run(run(a.server, a.arm, a.take, a.keep_armed))

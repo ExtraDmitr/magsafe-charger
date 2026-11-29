@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "SO-101 + RUA + Gemini: an arm that puts a MagSafe charger on the phone that asks for it"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "hebbian-rua[gemini]==0.1.11",  # station + SDK + Gemini adapter; must match the event station (skill says same version)
+    "hebbian-rua[gemini]==0.1.8",   # station + SDK + Gemini adapter; must match the event station (skill says same version)
     "mujoco>=3.3",                  # sim only (tested 4.0.1)
     "opencv-contrib-python-headless>=4.9",  # ArUco
     "numpy",

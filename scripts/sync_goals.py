@@ -31,6 +31,9 @@ def packet(mid, inst, params):
 
 
 def main():
+    sys.exit("DISABLED 2026-11-29 14:0x: writing Goal_Position turns torque ON on these servos, and on our "
+             "arm (joints at the edge of their range) shoulder + elbow then drove the arm into the table. "
+             "Do not use. To clear stale goals, power-cycle the arm's 12 V supply with the arm resting.")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", default=None, help="default: the first /dev/cu.usbmodem*")
     ap.add_argument("--dry-run", action="store_true")

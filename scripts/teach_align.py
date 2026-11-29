@@ -156,7 +156,45 @@ async def record() -> int:
     return 0
 
 
-async def align(tol_px: float, coarse: bool) -> int:
+async def grab_from_aligned(robot: Robot, ref: dict) -> int:
+    """Apply the hand-taught grip offset (align_ref.json 'grip_offset'): sideways first at
+    this height, then straight down, then close the jaws to the taught opening."""
+    if "grip_offset" not in ref:
+        print("no taught grip offset in align_ref.json (teach GripPos first): holding."); return 1
+    t = list((await robot.state()).tool.position)
+    off, yaw = ref["grip_offset"], ref.get("grip_jaw_yaw", ref["jaw_yaw"])
+    print(f"grab: out/sideways ({off[0]*1000:+.0f}, {off[1]*1000:+.0f}) mm, then down {off[2]*1000:.0f} mm ...")
+    await move_xy(robot, t[0] + off[0], t[1] + off[1], t[2], yaw)
+    await move_xy(robot, t[0] + off[0], t[1] + off[1], t[2] + off[2], yaw)
+    g = ref.get("grip_gripper")
+    await robot.gripper(C.GRIPPER_HOLD if g is None else max(0.0, g - 0.03))
+    tt = await robot.tool_position()
+    print(f"GRABBED (check it): tool {tuple(round(v, 3) for v in tt)}. Holding.")
+    return 0
+
+
+async def release() -> int:
+    """Open the jaws, lift 4 cm straight up (clear of the adapter), then go to 'ready'."""
+    async with Robot.connect() as robot:
+        try:
+            await armed(robot)
+            print("opening the jaws ...")
+            await robot.gripper(C.GRIPPER_RELEASE)
+            await asyncio.sleep(0.5)
+            s = await robot.state(); t = s.tool.position
+            print("lifting 4 cm ...")
+            await move_xy(robot, t[0], t[1], t[2] + 0.04, s.tool.orientation.jaw_yaw_radians)
+            print("-> ready")
+            await stance.ready(robot)
+            print("at ready, holding. Next: uv run python scripts/teach_align.py align --grab")
+            return 0
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            await robot.stop(); print("\nstopped: holding where it is."); raise
+        except MotionError as e:
+            await robot.stop(); print(f"failed: {e}"); return 1
+
+
+async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
     if not REF.exists():
         print("no calib/align_ref.json yet: run `record` first"); return 1
     ref = json.loads(REF.read_text())
@@ -220,7 +258,7 @@ async def align(tol_px: float, coarse: bool) -> int:
                 if e <= tol_px:
                     tt = await robot.tool_position()
                     print(f"ALIGNED: tool {tuple(round(v, 3) for v in tt)}. Holding at pre-grip.")
-                    return 0
+                    return await grab_from_aligned(robot, ref) if grab else 0
                 if prev is not None and e > prev * 1.1:
                     print("error growing: stop (holding) rather than chase."); return 1
                 prev = e
@@ -240,11 +278,14 @@ async def align(tol_px: float, coarse: bool) -> int:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=["record", "align"])
+    ap.add_argument("mode", choices=["record", "align", "release"])
+    ap.add_argument("--grab", action="store_true", help="after ALIGNED, move by the taught grip offset and close the jaws")
     ap.add_argument("--tol", type=float, default=8.0, help="align tolerance in wrist-image px")
     ap.add_argument("--no-coarse", action="store_true", help="skip the overview move (marker already in wrist view)")
     a = ap.parse_args()
     try:
-        raise SystemExit(asyncio.run(record() if a.mode == "record" else align(a.tol, not a.no_coarse)))
+        coro = (record() if a.mode == "record" else release() if a.mode == "release"
+                else align(a.tol, not a.no_coarse, a.grab))
+        raise SystemExit(asyncio.run(coro))
     except KeyboardInterrupt:
         raise SystemExit(130)

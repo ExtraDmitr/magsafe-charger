@@ -162,10 +162,12 @@ async def grab_from_aligned(robot: Robot, ref: dict) -> int:
     if "grip_offset" not in ref:
         print("no taught grip offset in align_ref.json (teach GripPos first): holding."); return 1
     t = list((await robot.state()).tool.position)
-    off, yaw = ref["grip_offset"], ref.get("grip_jaw_yaw", ref["jaw_yaw"])
-    print(f"grab: out/sideways ({off[0]*1000:+.0f}, {off[1]*1000:+.0f}) mm, then down {off[2]*1000:.0f} mm ...")
-    await move_xy(robot, t[0] + off[0], t[1] + off[1], t[2], yaw)
-    await move_xy(robot, t[0] + off[0], t[1] + off[1], t[2] + off[2], yaw)
+    off, yaw = ref["grip_offset"], ref["jaw_yaw"]          # keep the aligned jaw angle
+    z = ref.get("grip_height", t[2] + off[2])               # absolute claw height taught by hand
+    print(f"grab: straight down from z={t[2]*1000:.0f} to the taught claw height z={z*1000:.0f} mm ...")
+    if abs(off[0]) + abs(off[1]) > 1e-4:
+        await move_xy(robot, t[0] + off[0], t[1] + off[1], t[2], yaw)
+    await move_xy(robot, t[0] + off[0], t[1] + off[1], z, yaw)
     g = ref.get("grip_gripper")
     await robot.gripper(C.GRIPPER_HOLD if g is None else max(0.0, g - 0.03))
     tt = await robot.tool_position()

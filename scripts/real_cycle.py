@@ -87,7 +87,8 @@ async def lift(robot: Robot, dz: float = 0.04):
     await robot.move_joints(q, speed=C.SPEED_SLOW)
 
 
-async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_camera: bool = True) -> int:
+async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_camera: bool = True,
+               nudge=(0.0, 0.0)) -> int:
     missing = [n for n in NEEDED if poses.get(n) is None]
     if missing:
         print(f"teach these poses first (scripts/teach_poses.py): {', '.join(missing)}"); return 1
@@ -110,7 +111,8 @@ async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_cam
                     ref = json.loads((ROOT / "calib" / "align_ref.json").read_text())
                     br, bf = ref.get("overview_bias_cm", [0.0, 0.0])      # tool - adapter, team cm
                     adapter_minus_tool = (-bf / 100.0, br / 100.0)        # -> RUA (x fwd, y left)
-                    print(f"   camera: MagSafe centre at right {-tgt[1]*100:+.1f}, forward {(tgt[0]-C.PAN_AXIS_X)*100:.1f} cm")
+                    tgt = (tgt[0] + nudge[1] / 100.0, tgt[1] - nudge[0] / 100.0)   # nudge (right, forward) cm
+                    print(f"   camera: MagSafe centre at right {-tgt[1]*100:+.1f}, forward {(tgt[0]-C.PAN_AXIS_X)*100:.1f} cm (nudge {nudge})")
                     await place_on_target(robot, tgt, adapter_minus_tool)
                 else:
                     print("   (no phone marker / --taught-place: using the taught PhonePlace)")
@@ -146,6 +148,8 @@ if __name__ == "__main__":
     ap.add_argument("--tilt", type=float, default=0.20, help="peel: wrist_flex change (flip sign if the wrong edge lifts)")
     ap.add_argument("--peel-lift", type=float, default=-0.15, help="peel: shoulder_lift change (negative = up)")
     ap.add_argument("--taught-place", action="store_true", help="place at the taught PhonePlace (no camera)")
+    ap.add_argument("--place-nudge", type=float, nargs=2, default=(0.0, 0.0), metavar=("RIGHT_CM", "FORWARD_CM"),
+                    help="shift the camera place target (team convention, cm)")
     ap.add_argument("--show-target", action="store_true", help="only print the camera's MagSafe target, no motion")
     a = ap.parse_args()
     if a.show_target:
@@ -154,6 +158,7 @@ if __name__ == "__main__":
               f"MagSafe centre: right {-t[1]*100:+.1f} cm, forward {(t[0]-C.PAN_AXIS_X)*100:.1f} cm (RUA x={t[0]:.3f} y={t[1]:+.3f})")
         raise SystemExit(0)
     try:
-        raise SystemExit(asyncio.run(main(a.wait, a.from_step, a.tilt, a.peel_lift, not a.taught_place)))
+        raise SystemExit(asyncio.run(main(a.wait, a.from_step, a.tilt, a.peel_lift, not a.taught_place,
+                                          tuple(a.place_nudge))))
     except KeyboardInterrupt:
         raise SystemExit(130)

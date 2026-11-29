@@ -8,3 +8,5 @@ sim/models/generated/
 traces/
 sim/models/so101_magsafe/assets_v*_unused/
 .DS_Store
+cv/output/*
+!cv/output/.gitkeep

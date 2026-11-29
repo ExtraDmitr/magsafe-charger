@@ -154,17 +154,21 @@ async def record() -> int:
             return 1
         ref = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "tool_xyz": tool, "jaw_yaw": yaw,
                "wrist": {"cx": w[0], "cy": w[1], "side_px": w[2], "angle": w[3]}}
-    # overview bias: true adapter xy ~ tool xy (adapter placed under the jaws)
-    try:
-        import align_adapter as A
-        cam, (ox, oy, _), n, _ = await A.locate_adapter()
-        true_r, true_f = -tool[1] * 100, (tool[0] - C.PAN_AXIS_X) * 100
-        est_r, est_f = -oy * 100, (ox - C.PAN_AXIS_X) * 100
-        ref["overview_bias_cm"] = [round(true_r - est_r, 2), round(true_f - est_f, 2)]
-        print(f"overview said right {est_r:+.1f} forward {est_f:.1f} cm; arm says right {true_r:+.1f} "
-              f"forward {true_f:.1f} cm -> bias (right, forward) = {ref['overview_bias_cm']} cm")
-    except Exception as e:
-        print(f"(overview bias not measured: {e})")
+        # The gripper hides the adapter from the side camera at 'ready': turn left, look, come back.
+        q_ready = list(s.measured_joints)
+        await look_pose(robot)
+        try:
+            import align_adapter as A
+            cam, (ox, oy, _), n, _ = await A.locate_adapter()
+            true_r, true_f = -tool[1] * 100, (tool[0] - C.PAN_AXIS_X) * 100
+            est_r, est_f = -oy * 100, (ox - C.PAN_AXIS_X) * 100
+            ref["overview_bias_cm"] = [round(true_r - est_r, 2), round(true_f - est_f, 2)]
+            print(f"overview sees the adapter at right {est_r:+.1f} forward {est_f:.1f} cm; aligned tool is at "
+                  f"right {true_r:+.1f} forward {true_f:.1f} cm -> offset (right, forward) = {ref['overview_bias_cm']} cm")
+        except Exception as e:
+            print(f"(overview offset not measured: {e})")
+        print("back to ready ...")
+        await robot.move_joints(q_ready, speed=C.SPEED_SLOW)
     REF.write_text(json.dumps(ref, indent=1))
     print(f"saved {REF.relative_to(ROOT)}: wrist ref centre ({w[0]:.0f},{w[1]:.0f}) px, size {w[2]:.0f} px, "
           f"angle {math.degrees(w[3]):+.0f} deg. Arm holds at ready.")

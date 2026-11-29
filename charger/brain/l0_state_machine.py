@@ -25,10 +25,12 @@ class RunLog:
     """One line per step: what the judges' 'reliability' question gets answered from."""
     lines: list[str] = field(default_factory=list)
     t0: float = field(default_factory=time.monotonic)
+    latest = ""          # class-wide: the last step of any run, for Telegram /status
 
     def __call__(self, msg: str) -> None:
         line = f"[{time.monotonic() - self.t0:6.1f}s] {msg}"
         self.lines.append(line)
+        RunLog.latest = msg
         print(line, flush=True)
 
 

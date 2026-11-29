@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "rua-hackathon-setup": {
+      "source": "Hebbian-Robotics/rua-hackathon-skill",
+      "commit": "807d2f4567f05f080b2ce86dcbe4143eb28adf76",
+      "sourceType": "github",
+      "skillPath": "rua-hackathon-setup/SKILL.md",
+      "computedHash": "c0b450c88b4ec862698d372f7e631f385acf60d24495b526e378fb6032be6403"
+    }
+  }
+}

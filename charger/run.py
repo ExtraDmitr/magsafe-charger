@@ -18,11 +18,16 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from . import config as C
-from .brain import l0_state_machine as l0
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # keys live in .env (git-ignored)
+
+from . import config as C  # noqa: E402  (config reads env vars, so load .env first)
+from . import phone_status  # noqa: E402
+from .brain import l0_state_machine as l0  # noqa: E402
 from .perception.table import TableMap
 from .requests import Request, Telegram, keyboard_source
-from .station import Robot
+from .station import LeaseHeldElsewhere, Robot
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,12 +35,37 @@ ROOT = Path(__file__).resolve().parent.parent
 async def serve(level: int, once: str | None, charge_seconds: float, telegram: bool) -> int:
     table = TableMap.load(ROOT / "calib" / C.TABLE_MAP_FILE)   # from tests/test_04_perception.py
     queue: asyncio.Queue[Request] = asyncio.Queue()
+    now = {"robot": None, "task": None, "phone": None, "action": None}   # what /status and /stop see
+
+    async def stop_now():
+        """Telegram /stop: cancel our running job (so no next move is sent), then stop the arm
+        without needing the lease, so it also stops teleop or the viewer."""
+        if now["task"] and not now["task"].done():
+            now["task"].cancel()
+        try:
+            await Robot.stop_without_lease()
+        except Exception as e:
+            print(f"[stop] {type(e).__name__}: {e}")
+
+    def status() -> str:
+        doing = (f"/{now['action']}{' ' + now['phone'] if now['phone'] else ''}: {l0.RunLog.latest}"
+                 if now["task"] else "idle")
+        return f"{doing}\nqueue: {queue.qsize()} waiting\nphones: {phone_status.summary()}"
+
+    bot = None
     if once:
         await queue.put(Request(once, print))
     elif telegram:
-        asyncio.create_task(Telegram().source(queue))
+        bot = Telegram(on_stop=stop_now, status=status)
+        asyncio.create_task(bot.source(queue))
     else:
         asyncio.create_task(keyboard_source(queue))
+
+    def on_phone_event(phone, event, s):
+        if bot and event != "battery":
+            bot.notify(f"Phone {phone}: {event.replace('_', ' ')}"
+                       f"{f' ({s.battery}%)' if s.battery is not None else ''}")
+    asyncio.create_task(phone_status.serve(on_phone_event))
 
     locate_fn = check_fn = None
     if level >= 1:
@@ -44,18 +74,45 @@ async def serve(level: int, once: str | None, charge_seconds: float, telegram: b
     if level >= 3:
         from .brain import gemini
         check_fn = gemini.check_attached
-    async with Robot.connect() as robot:
-        while True:
-            req = await queue.get()
-            if level >= 2:
-                from .brain import gemini
-                ok = await gemini.agent_cycle(robot, table, req.phone, charge_seconds=charge_seconds,
-                                              reply=req.reply, check_fn=check_fn)
-            else:
-                ok = await l0.charge_cycle(robot, table, req.phone, charge_seconds=charge_seconds,
-                                           reply=req.reply, locate_fn=locate_fn, check_fn=check_fn)
-            if once:
-                return 0 if ok else 1
+    if C.CHECK_SOURCE == "phone":       # the phone's own "charging" event replaces the camera
+        check_fn = phone_status.check_phone_ack
+    print(f"level {level}, check={C.CHECK_SOURCE}, model={C.GEMINI_MODEL if level else '-'}")
+    async def job(req: Request) -> bool:
+        """One request = connect + take the lease, run it, give the lease back. Holding the
+        lease only per job lets teleop / the RUA viewer drive the arm between jobs."""
+        try:
+            async with Robot.connect() as robot:
+                if req.action != "charge":     # a manual command: one skill, see brain/manual.py
+                    from .brain import manual
+                    return await manual.run(robot, table, req.action, req.phone, reply=req.reply,
+                                            photo=req.photo, log=l0.RunLog())
+                if level >= 2:
+                    from .brain import gemini
+                    return await gemini.agent_cycle(robot, table, req.phone, charge_seconds=charge_seconds,
+                                                    reply=req.reply, check_fn=check_fn)
+                return await l0.charge_cycle(robot, table, req.phone, charge_seconds=charge_seconds,
+                                             reply=req.reply, locate_fn=locate_fn, check_fn=check_fn)
+        except ConnectionError:
+            req.reply("The RUA station is not running, so I can't reach the arm. Start `rua serve` and retry.")
+        except LeaseHeldElsewhere as e:
+            req.reply(f"The arm is busy: someone else holds it ({e}). Retry when they're done.")
+        return False
+
+    while True:
+        req = await queue.get()
+        now["task"], now["phone"], now["action"] = asyncio.create_task(job(req)), req.phone, req.action
+        try:
+            ok = await now["task"]
+        except asyncio.CancelledError:
+            if not now["task"].cancelled():
+                raise                  # we ourselves are being cancelled (Ctrl-C)
+            ok = False
+            req.reply(f"/{req.action}{' ' + req.phone if req.phone else ''} stopped by /stop. "
+                      "The arm is holding where it is.")
+        finally:
+            now["task"] = now["phone"] = now["action"] = None
+        if once:
+            return 0 if ok else 1
 
 
 def main() -> None:

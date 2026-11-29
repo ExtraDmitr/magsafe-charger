@@ -143,6 +143,8 @@ class ToolRunner:
         self.done: bool | None = None
 
     async def __call__(self, name: str, args: dict) -> dict:
+        if "phone" in args:  # models say "Phone B" or "b"; our ids are "B"
+            args = {**args, "phone": str(args["phone"]).strip().upper().removeprefix("PHONE").strip()}
         self.log(f"tool {name}({args})")
         dx, dy = C.DOCK_CENTER
         top = C.PHONE_SIZE[2]

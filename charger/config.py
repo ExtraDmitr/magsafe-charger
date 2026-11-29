@@ -91,4 +91,16 @@ CHECKER_CENTER = (0.17, 0.0)
 MAGNET_FORCE_N = 10.0               # a real MagSafe holds roughly 1 kg straight off
 
 # --- Gemini --------------------------------------------------------------------------
-GEMINI_MODEL = "gemini-4-argon"     # list models on the day; Carbon id unconfirmed
+# Listed on 2026-11-29 with our key: gemini-4-argon, -carbon, -hydrogen, -neon. Both argon and
+# neon do function calling; neon answered in 3.0 s vs argon 6.3 s, and the organisers list neon.
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-neon")
+
+# --- Attach check source -------------------------------------------------------------------
+# "camera": ArUco on the adapter (checks.py).  "phone": wait for the phone's own iPhone
+# Shortcuts "charging" event (phone_status.py), which skips the visual check.
+CHECK_SOURCE = os.environ.get("CHARGER_CHECK", "camera")
+PHONE_EVENT_PORT = 8790             # http://<mac-ip>:8790/phone?token=...&phone=B&event=charging
+PHONE_ACK_TIMEOUT = 20.0            # s to wait for "charging" after placing the charger
+PHONE_ACK_GRACE = 20.0              # also accept a "charging" event this many s before the check
+                                    # (place -> park -> check takes ~5 s; keep it short so an old
+                                    # cable-charging event cannot count as "attached")

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from hebbian_rua import StationClient
 from hebbian_rua.client.contract.station_api import ArmMode, GraspOrientation, NamedApproach
+from hebbian_rua.client.station_types import LeaseHeldElsewhere  # noqa: F401  (re-exported for run.py)
 
 from . import config as C
 
@@ -44,6 +45,13 @@ class Robot:
             name = await station.resolve_arm_name(arm or C.ARM)
             async with station.holding_lease(C.LEASE_LABEL) as lease:
                 yield cls(station, lease, name)
+
+    @staticmethod
+    async def stop_without_lease(arm: str | None = None) -> None:
+        """Stop the arm whoever holds the lease (teleop, viewer, us). RUA always accepts stop."""
+        async with StationClient() as station:
+            name = await station.resolve_arm_name(arm or C.ARM)
+            await station.arm(name).stop()
 
     # --- reads ------------------------------------------------------------------
     async def state(self):

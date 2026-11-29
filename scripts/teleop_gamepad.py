@@ -225,7 +225,10 @@ async def goto_pose(pad: Pad, station: StationClient, arm_name: str, pose_name: 
     print(f"moving to '{pose_name}' at {STEADY_SPEED} rad/s ... (B cancels)")
     async with station.holding_lease("gamepad: go to pose", holder=LeaseHolder.manual,
                                      on_interruption=OnInterruption.return_lease) as lease:
-        move = asyncio.create_task(lease.arm(arm_name).move_to_joints(p.joints, max_joint_speed=STEADY_SPEED))
+        target, notes = poses.safe_joints(p.joints, WORK_DIR / "arm.json")
+        for n in notes:
+            print(f"  kept inside limits: {n}")
+        move = asyncio.create_task(lease.arm(arm_name).move_to_joints(target, max_joint_speed=STEADY_SPEED))
         while not move.done():
             pad.poll()
             if pad.stop_requested or (cancel_on_quit and pad.quit_requested):

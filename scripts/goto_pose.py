@@ -33,8 +33,11 @@ async def goto(name: str, speed: float, disarm: bool) -> int:
                 if s.mode.value == "disabled":
                     print("arming (support the arm) ...")
                     await robot.enable()
+                target, notes = poses.safe_joints(p.joints)
+                for n in notes:
+                    print(f"  kept inside limits: {n}")
                 print(f"moving to '{name}' at {speed} rad/s ... (Ctrl-C stops)")
-                r = await robot.move_joints(p.joints, speed=speed)
+                r = await robot.move_joints(target, speed=speed)
                 print(f"at '{name}': {r.detail}")
                 if disarm:
                     d = await robot.arm.disable()

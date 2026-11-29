@@ -29,6 +29,32 @@ class Pose:
     saved_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
+LIMITS_FILE = Path("/tmp/rua-real/arm.json")   # written by `rua serve --work-directory /tmp/rua-real`
+LIMIT_MARGIN = 0.03                             # rad, ~1.7 deg
+
+
+def safe_joints(joints: list[float], limits_file: Path = LIMITS_FILE,
+                margin: float = LIMIT_MARGIN) -> tuple[list[float], list[str]]:
+    """Clamp a target to `margin` inside the calibrated joint limits.
+
+    Why: RUA never drives a joint past its limit, so a target on/over a limit (a pose taught
+    with the arm lying on its stops) can't be reached: the move stops short or waits forever.
+    Returns (safe joints, notes about what was moved). No limits file -> unchanged."""
+    try:
+        cfg = json.loads(limits_file.read_text())
+        lo, hi = cfg["lower_limits"], cfg["upper_limits"]
+    except (OSError, KeyError, ValueError):
+        return list(joints), []
+    names = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
+    out, notes = [], []
+    for n, q, a, b in zip(names, joints, lo, hi):
+        c = min(max(q, a + margin), b - margin)
+        if abs(c - q) > 1e-4:
+            notes.append(f"{n} {q:+.3f} -> {c:+.3f} (limit {a:+.3f}..{b:+.3f})")
+        out.append(c)
+    return out, notes
+
+
 def load() -> dict[str, Pose]:
     if not FILE.exists():
         return {}

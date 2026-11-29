@@ -116,8 +116,9 @@ async def _goto_named(ctx: Ctx, name: str):
     if p is None:
         ctx.reply(f"No pose '{name}'. Taught: {', '.join(poses.load()) or 'none'}.")
         return
-    await ctx.robot.move_joints(p.joints, speed=0.3)
-    ctx.reply(f"At {name}.")
+    target, notes = poses.safe_joints(p.joints)
+    await ctx.robot.move_joints(target, speed=0.3)
+    ctx.reply(f"At {name}." + (" (kept inside limits: " + "; ".join(notes) + ")" if notes else ""))
 
 
 @command("park", "move to the park pose, out of the way")

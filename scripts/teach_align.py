@@ -81,6 +81,16 @@ SURVEY_LIFT = -0.25                          # shoulder_lift change for the high
 
 
 PAN_LIMIT = 0.40                             # |pan| rad: the wires sit beyond ~+0.5
+LOOK_PAN = -0.9                              # turned left: the side camera then sees anchors + adapter
+
+
+async def look_pose(robot: Robot):
+    """Turn the arm left (out of the side camera's view of the work area) before locating."""
+    q = list((await robot.state()).measured_joints)
+    if abs(q[0] - LOOK_PAN) > 0.05:
+        print(f"look: turning the arm left (pan {LOOK_PAN}) so the side camera sees the table ...")
+        q[0] = LOOK_PAN
+        await robot.move_joints(q, speed=C.SPEED_SLOW)
 
 
 async def search(robot: Robot, target_px=None) -> bool:
@@ -209,6 +219,9 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
     target_px = np.array([rw["cx"], rw["cy"]])
     if coarse:
         import align_adapter as A
+        async with Robot.connect() as robot:
+            await armed(robot)
+            await look_pose(robot)
         try:
             cam, (ox, oy, _), n, _ = await A.locate_adapter()
             br, bf = ref.get("overview_bias_cm", [0.0, 0.0])

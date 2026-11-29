@@ -28,7 +28,8 @@ from .brain import manual
 
 # Real-arm vision skills run as their own process (they take the lease themselves), answered here.
 SCRIPTED = {"align": ("scripts/teach_align.py", ["align", "--grab"], "find the charger with the cameras and grab it"),
-            "release": ("scripts/teach_align.py", ["release"], "open the jaws, lift, go to ready")}
+            "release": ("scripts/teach_align.py", ["release"], "open the jaws, lift, go to ready"),
+            "cycle": ("scripts/real_cycle.py", ["--wait", "20"], "full charge cycle on the real arm")}
 IMMEDIATE = {"stop": "stop the arm now (cancels the current job)",
              "status": "current job, queue, phone batteries",
              "help": "this list"}
@@ -223,7 +224,8 @@ class Telegram:
             sys.executable, "-u", str(root / script), *args, cwd=str(root),
             env={**os.environ, "CHARGER_SIM": "0"},
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL)
-        keep = ("ALIGNED", "GRABBED", "search: wrist sees", "at ready", "failed", "stopped", "not found",
+        keep = ("ALIGNED", "GRABBED", "search: wrist sees", "at ready", "failed", "stopped", "not found", "==",
+                "CYCLE DONE", "charger on the phone", "teach these",
                 "couldn't", "holding", "lost", "coarse")
         async for raw in proc.stdout:
             line = raw.decode(errors="replace").strip()

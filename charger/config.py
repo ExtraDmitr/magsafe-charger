@@ -23,6 +23,9 @@ REST_JOINTS = [0.0, -1.6, 1.5, 1.2, 0.0]   # sim start pose only (folded, like a
 # --- Motion --------------------------------------------------------------------------
 SPEED_FAST = 0.8                    # rad/s, free moves in the air
 SPEED_SLOW = 0.25                   # rad/s, the last few cm near the adapter/phone
+# Hard cap on every joint speed we ever command (Robot wrapper + teleop). Real arm: keep it
+# slow until the setup is trusted. Raise with CHARGER_MAX_SPEED=0.8 for fast sim runs.
+MAX_SPEED = float(os.environ.get("CHARGER_MAX_SPEED", "0.3"))
 HOVER_HEIGHT = 0.03                  # stop this far above a target before the slow descent
 SAFE_HEIGHT = 0.07                   # travel height. Pointing straight down only reaches ~8 cm tool height (wrist_flex limit)
 

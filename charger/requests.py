@@ -41,7 +41,7 @@ class Request:
     arg: str | None = None            # free argument, e.g. a pose name for /goto
 
 
-ARG_COMMANDS = {"goto"}               # commands whose argument is a name, not a phone letter
+ARG_COMMANDS = {"goto", "record", "play"}               # commands whose argument is a name, not a phone letter
 
 
 def parse(text: str) -> tuple[str, str | None] | None:

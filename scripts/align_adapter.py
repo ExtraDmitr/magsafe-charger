@@ -61,6 +61,10 @@ async def locate_adapter(frames: int = 15):
                 if math.hypot(h[0], h[1]) <= REACH:          # ignore far-away marker 0s
                     hits.append(h)
             await asyncio.sleep(0.2)
+    if cam is not None and POSE_FILE.exists():
+        saved = TableCamera.load(POSE_FILE)
+        if len(cam.anchors_used) < len(saved.anchors_used):
+            cam = saved                      # keep the better (more anchors) fit: the camera is fixed
     if cam is not None:
         cam.save(POSE_FILE)                  # camera doesn't move: reuse when the arm hides anchors
     elif POSE_FILE.exists():

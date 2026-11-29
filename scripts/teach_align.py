@@ -284,8 +284,9 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
                 prev = e
                 dxy = U @ (-np.linalg.solve(J, err))
                 n = np.linalg.norm(dxy)
-                if n > STEP_MAX:
-                    dxy *= STEP_MAX / n
+                cap = STEP_MAX if e < 200 else STEP_MAX * 0.6     # far off: smaller steps, keep it in view
+                if n > cap:
+                    dxy *= cap / n
                 cur = (await robot.state()).tool.position
                 await move_xy(robot, cur[0] + dxy[0], cur[1] + dxy[1], z, yaw)
             print("not within tolerance after 8 steps: holding where it is.")

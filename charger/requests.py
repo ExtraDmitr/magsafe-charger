@@ -38,19 +38,32 @@ class Request:
     text: str = ""
     action: str = "charge"
     photo: Callable | None = None
+    arg: str | None = None            # free argument, e.g. a pose name for /goto
+
+
+ARG_COMMANDS = {"goto"}               # commands whose argument is a name, not a phone letter
 
 
 def parse(text: str) -> tuple[str, str | None] | None:
-    """'/hover b', 'hover B', '/charge@magsafebot_bot A' -> ('hover', 'B'). None if unknown."""
-    m = re.match(r"^/?([a-z_]+)(?:@\w+)?(?:\s+([A-Za-z]))?\b", text.strip(), re.I)
+    """'/hover b', 'hover B', '/charge@magsafebot_bot A' -> ('hover', 'B'). None if unknown.
+    For ARG_COMMANDS the argument is kept as-is: parse_full('/goto RestPos') -> arg 'RestPos'."""
+    p = parse_full(text)
+    return None if p is None else p[:2]
+
+
+def parse_full(text: str) -> tuple[str, str | None, str | None] | None:
+    m = re.match(r"^/?([a-z_]+)(?:@\w+)?(?:\s+(\S+))?", text.strip(), re.I)
     if not m:
         return None
-    action, phone = m.group(1).lower(), (m.group(2) or "").upper() or None
+    action, word = m.group(1).lower(), m.group(2)
     if action not in {"charge", *manual.COMMANDS, *IMMEDIATE, "start"}:
         return None
+    if action in ARG_COMMANDS:
+        return action, None, word
+    phone = word.upper() if word else None
     if phone and phone not in C.PHONES:
         return None
-    return action, phone
+    return action, phone, None
 
 
 def parse_command(text: str) -> str | None:
@@ -65,7 +78,8 @@ def help_text() -> str:
              f"Phones: {phones}.", "",
              "/charge A|B - full cycle: find the phone, attach, wait, peel off, back to dock"]
     for c in manual.COMMANDS.values():
-        lines.append(f"/{c.name}{' [A|B]' if c.needs_phone or c.name == 'locate' else ''} - {c.help}")
+        extra = " [A|B]" if c.needs_phone or c.name == "locate" else (" NAME" if c.name in ARG_COMMANDS else "")
+        lines.append(f"/{c.name}{extra} - {c.help}")
     lines += [f"/{k} - {v}" for k, v in IMMEDIATE.items()]
     lines += ["", "Without a phone letter I pick the only phone I see, or ask you which one."]
     return "\n".join(lines)
@@ -78,9 +92,9 @@ async def keyboard_source(queue: asyncio.Queue) -> None:
         print("[reply]", t, f"  options: {' | '.join(buttons)}" if buttons else "")
     while True:
         line = await loop.run_in_executor(None, input, "request> ")
-        p = parse(line)
+        p = parse_full(line)
         if p and p[0] not in IMMEDIATE and p[0] != "start":
-            await queue.put(Request(p[1], reply, line, action=p[0]))
+            await queue.put(Request(p[1], reply, line, action=p[0], arg=p[2]))
         else:
             print(help_text())
 
@@ -200,11 +214,11 @@ class Telegram:
         def photo(jpeg, caption="", c=chat):
             self.send_photo(c, jpeg, caption)
 
-        p = parse(text)
+        p = parse_full(text)
         if p is None:
             reply("I didn't get that.\n\n" + help_text())
             return
-        action, phone = p
+        action, phone, arg = p
         if action == "stop":
             reply("Stopping the arm.")
             if self.on_stop:
@@ -215,6 +229,6 @@ class Telegram:
             reply(help_text())
         else:
             ahead = queue.qsize()
-            reply(f"OK: /{action}{' ' + phone if phone else ''}"
+            reply(f"OK: /{action}{' ' + (phone or arg) if (phone or arg) else ''}"
                   + (f" (after {ahead} queued job{'s' if ahead != 1 else ''})" if ahead else ""))
-            await queue.put(Request(phone, reply, text, action=action, photo=photo))
+            await queue.put(Request(phone, reply, text, action=action, photo=photo, arg=arg))

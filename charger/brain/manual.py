@@ -35,6 +35,7 @@ class Ctx:
     phone: str | None = None
     pose: PhonePose | None = None
     log: Callable[[str], None] = print
+    arg: str | None = None         # free argument (e.g. pose name for /goto)
 
     def target_xy(self) -> tuple[float, float]:
         return self.pose.magsafe_xy()
@@ -88,6 +89,35 @@ async def _hover(ctx: Ctx):
     x, y = ctx.target_xy()
     await ctx.robot.move_to((x, y, C.SAFE_HEIGHT), approach="down", jaw_yaw=0.0)
     ctx.reply(f"Above phone {ctx.phone} at {C.SAFE_HEIGHT*100:.0f} cm.")
+
+
+@command("rest", "go slowly to the taught RestPos (folded on the table)")
+async def _rest(ctx: Ctx):
+    await _goto_named(ctx, "RestPos")
+
+
+@command("goto", "go slowly to a taught pose: /goto NAME (see /poses)")
+async def _goto(ctx: Ctx):
+    await _goto_named(ctx, ctx.arg or "SteadyPos")
+
+
+@command("poses", "list the taught poses", moves=False)
+async def _poses(ctx: Ctx):
+    from .. import poses
+    saved = poses.load()
+    ctx.reply("Taught poses:\n" + "\n".join(f"{k} {v.note}".strip() for k, v in saved.items())
+              if saved else "No taught poses yet (scripts/teach_poses.py).",
+              buttons=[f"/goto {k}" for k in list(saved)[:4]])
+
+
+async def _goto_named(ctx: Ctx, name: str):
+    from .. import poses
+    p = poses.get(name)
+    if p is None:
+        ctx.reply(f"No pose '{name}'. Taught: {', '.join(poses.load()) or 'none'}.")
+        return
+    await ctx.robot.move_joints(p.joints, speed=0.3)
+    ctx.reply(f"At {name}.")
 
 
 @command("park", "move to the park pose, out of the way")
@@ -162,10 +192,10 @@ async def _send_cam(ctx: Ctx, cam: str):
 
 # --- runner -------------------------------------------------------------------------------
 async def run(robot: Robot, table: TableMap, action: str, phone: str | None, *, reply,
-              photo=None, log=print) -> bool:
+              photo=None, log=print, arg: str | None = None) -> bool:
     """Run one manual command. Errors stop the arm and are reported, never raised."""
     cmd = COMMANDS[action]
-    ctx = Ctx(robot, table, reply, photo, phone, log=log)
+    ctx = Ctx(robot, table, reply, photo, phone, log=log, arg=arg)
     try:
         if cmd.needs_phone:
             poses = await locate_all(ctx)

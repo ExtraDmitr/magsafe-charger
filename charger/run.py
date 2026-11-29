@@ -85,7 +85,7 @@ async def serve(level: int, once: str | None, charge_seconds: float, telegram: b
                 if req.action != "charge":     # a manual command: one skill, see brain/manual.py
                     from .brain import manual
                     return await manual.run(robot, table, req.action, req.phone, reply=req.reply,
-                                            photo=req.photo, log=l0.RunLog())
+                                            photo=req.photo, log=l0.RunLog(), arg=req.arg)
                 if level >= 2:
                     from .brain import gemini
                     return await gemini.agent_cycle(robot, table, req.phone, charge_seconds=charge_seconds,

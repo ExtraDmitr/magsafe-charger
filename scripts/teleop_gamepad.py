@@ -289,22 +289,18 @@ def limit_problems(joints) -> list[str]:
     return out
 
 
-async def wait_inside_limits(pad: Pad, arm) -> bool:
-    """Before arming: wait (live) until every joint is inside its limits. B aborts."""
-    shown = None
-    while True:
-        problems = limit_problems((await arm.state()).measured_joints)
-        if not problems:
-            if shown:
-                print("all joints inside their limits now.")
-            return True
-        if problems != shown:
-            print("can't arm yet, joints at their limits (move by hand, torque is off):")
-            for p in problems:
-                print("   " + p)
-            shown = problems
-        if not await wait_or_abort(pad, 0.3):
-            return False
+def warn_limits(state) -> None:
+    """Print joints (and the gripper) at a limit. Warning only: arming is still attempted.
+    At a limit the servo pushes the joint inside as torque comes on; RUA may then abort
+    with 'Moved during enable' (it watches all driven joints, gripper included, for 0.25 s)."""
+    problems = limit_problems(state.measured_joints)
+    g = state.gripper_opening
+    if g is not None and (g < 0.05 or g > 0.95):
+        problems.append(f"gripper opening {g:.2f} is at a stop: open/close it a little by hand")
+    if problems:
+        print("warning, at a limit (arming may fail 'Moved during enable'):")
+        for line in problems:
+            print("   " + line)
 
 
 async def startup(pad: Pad, station: StationClient, arm_name: str) -> None:
@@ -312,10 +308,9 @@ async def startup(pad: Pad, station: StationClient, arm_name: str) -> None:
     any step; on abort or failure we fall through to the normal loop (arm by hand: D-pad down)."""
     arm = station.arm(arm_name)
     if not await is_armed(arm):
-        if not await wait_inside_limits(pad, arm):
-            print("start aborted: arm by hand with D-pad down when ready")
-            return
-        print(f"ARMING in {START_COUNTDOWN_S:.0f} s: support the arm, hands steady (B aborts) ...")
+        warn_limits(await arm.state())
+        if START_COUNTDOWN_S > 0:
+            print(f"ARMING in {START_COUNTDOWN_S:.0f} s: support the arm, hands steady (B aborts) ...")
         if not await wait_or_abort(pad, START_COUNTDOWN_S):
             print("start aborted: arm by hand with D-pad down when ready")
             return
@@ -353,20 +348,15 @@ async def toggle_torque(arm) -> bool:
     Returns True when it just armed successfully."""
     state = await arm.state()
     if state.mode == ArmMode.disabled:
-        problems = limit_problems(state.measured_joints)
-        if problems:
-            print("not arming, joints at their limits (move by hand first):")
-            for p in problems:
-                print("   " + p)
-            return False
+        warn_limits(state)
         r = await arm.enable(expected_revision=state.revision)
         if r.completed:
             print("ARMED: torque on, holding.")
             return True
         print(f"arm failed: {r.outcome} {r.detail}")
         if "Moved" in str(r.detail):
-            print("  a joint moved > 0.05 rad while torque came on. Arm it resting folded on the "
-                  "table (rest pose), hands off; then it goes to 'steady' by itself.")
+            print("  a joint (or the gripper) moved > 0.05 rad in the 0.25 s after torque-on. "
+                  "Rest the arm on something, hands off, gripper a little open, then retry.")
     elif state.mode in {ArmMode.holding, ArmMode.moving}:
         r = await arm.disable(expected_revision=state.revision)
         print("DISARMED: torque off." if r.completed else f"disarm failed: {r.outcome} {r.detail}")
@@ -518,8 +508,10 @@ if __name__ == "__main__":
     ap.add_argument("--steady", default=STEADY, help="steady pose name (calib/poses.json)")
     ap.add_argument("--work-directory", type=Path, default=WORK_DIR,
                     help="the station's --work-directory (for joint limits)")
+    ap.add_argument("--countdown", type=float, default=START_COUNTDOWN_S,
+                    help="seconds of 'support the arm' warning before the automatic arm (0 = none)")
     ap.add_argument("--keep-armed", action="store_true",
                     help="on quit, stay armed at rest instead of disarming")
     a = ap.parse_args()
-    REST, STEADY, WORK_DIR = a.rest, a.steady, a.work_directory
+    REST, STEADY, WORK_DIR, START_COUNTDOWN_S = a.rest, a.steady, a.work_directory, a.countdown
     asyncio.run(run(a.server, a.arm, a.take, a.keep_armed))

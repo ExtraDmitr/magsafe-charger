@@ -26,7 +26,7 @@ import numpy as np
 
 REACH = 0.45            # m from the base origin: farther "adapter" detections are other markers
 POSE_FILE = Path(__file__).resolve().parent.parent / "calib" / (            # fixed camera; sim keeps its own
-    "overview_pose_sim.json" if os.environ.get("CHARGER_SIM", "1") == "1" else "overview_pose.json")
+    "overview_pose_sim.json" if os.environ.get("CHARGER_SIM", "0") == "1" else "overview_pose.json")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CHARGER_SIM", "0")

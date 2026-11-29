@@ -57,7 +57,7 @@ async def main(wait_s: float, start: str, tilt: float, peel_lift: float) -> int:
     if "grab" in todo:
         import teach_align as T
         print("== grab (vision)")
-        if await T.align(8.0, True, grab=True) != 0:
+        if await T.align(25.0, True, grab=True) != 0:
             print("grab failed: stop. Fix the adapter position/light and resume with --from-step grab"); return 1
     async with Robot.connect() as robot:
         try:

@@ -280,6 +280,7 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
                 print(f"probe moves too similar (condition {np.linalg.cond(J):.0f}): the arm can't move freely "
                       "here; holding."); return 1
             prev = None
+            best = (e0, list((await robot.state()).tool.position))     # best (error, tool xyz) so far
             for i in range(8):
                 w = await wrist_marker(robot)
                 if w is None:
@@ -291,7 +292,14 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
                     tt = await robot.tool_position()
                     print(f"ALIGNED: tool {tuple(round(v, 3) for v in tt)}. Holding at pre-grip.")
                     return await grab_from_aligned(robot, ref) if grab else 0
+                cur_t = list((await robot.state()).tool.position)
+                if e < best[0]:
+                    best = (e, cur_t)
                 if prev is not None and e > prev * 1.1:
+                    if best[0] <= 40:
+                        print(f"error growing: going back to the best spot ({best[0]:.0f} px) and gripping there.")
+                        await move_xy(robot, best[1][0], best[1][1], z, yaw)
+                        return await grab_from_aligned(robot, ref) if grab else 0
                     print("error growing: stop (holding) rather than chase."); return 1
                 prev = e
                 dxy = U @ (-np.linalg.solve(J, err))
@@ -313,7 +321,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mode", choices=["record", "align", "release"])
     ap.add_argument("--grab", action="store_true", help="after ALIGNED, move by the taught grip offset and close the jaws")
-    ap.add_argument("--tol", type=float, default=8.0, help="align tolerance in wrist-image px")
+    ap.add_argument("--tol", type=float, default=25.0, help="align tolerance in wrist-image px (~2 mm)")
     ap.add_argument("--no-coarse", action="store_true", help="skip the overview move (marker already in wrist view)")
     a = ap.parse_args()
     try:

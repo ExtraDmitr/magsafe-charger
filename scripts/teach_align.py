@@ -80,19 +80,24 @@ PAN_SEARCH = (0.0, -0.2, 0.2, -0.35, 0.35)    # rad around the current pan (+-0.
 SURVEY_LIFT = -0.25                          # shoulder_lift change for the higher survey view (negative = up)
 
 
-async def search(robot: Robot) -> bool:
+PAN_LIMIT = 0.40                             # |pan| rad: the wires sit beyond ~+0.5
+
+
+async def search(robot: Robot, target_px=None) -> bool:
     """Neither camera sees the adapter: sweep the pan at this height, then from a higher
     'survey' pose. On a hit, return to this height at that pan (so the servo can take over)."""
     base = list((await robot.state()).measured_joints)
     for lift in (0.0, SURVEY_LIFT):
         for dp in PAN_SEARCH:
-            q = list(base); q[0] += dp; q[1] += lift
+            q = list(base); q[0] = max(-PAN_LIMIT, min(PAN_LIMIT, base[0] + dp)); q[1] += lift
             print(f"search: pan {q[0]:+.2f}{' (survey, higher)' if lift else ''} ...")
             await robot.move_joints(q, speed=C.SPEED_SLOW)
             if await wrist_marker(robot, frames=3) is not None:
                 print("search: wrist sees the adapter")
-                if lift:                               # back down to the reference height, same pan
-                    q[1] = base[1]
+                if lift:                               # centre it from up here first, then go down
+                    if target_px is not None:
+                        await pan_centre(robot, target_px)
+                    q = list((await robot.state()).measured_joints); q[1] = base[1]
                     await robot.move_joints(q, speed=C.SPEED_SLOW)
                 return True
     print("search: adapter not found; back to the start pose")
@@ -223,7 +228,7 @@ async def align(tol_px: float, coarse: bool, grab: bool = False) -> int:
             w0 = await wrist_marker(robot)
             if w0 is None:
                 print("wrist camera does not see marker 0: searching (pan sweep, then a higher survey view)")
-                if not await search(robot):
+                if not await search(robot, target_px):
                     print("not found: place the adapter in front of the arm and retry. Holding."); return 1
                 if not await pan_centre(robot, target_px):
                     print("found, but couldn't bring it near the reference spot: holding."); return 1

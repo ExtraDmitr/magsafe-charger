@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass
 
 from .. import config as C
+from .orientation import item_top_yaw_table
 from .table import TableMap, decode, detect_markers
 
 
@@ -29,7 +30,10 @@ class PhonePose:
 
 
 def locate_phones_aruco(jpeg: bytes, table: TableMap) -> dict[str, PhonePose]:
-    markers = detect_markers(decode(jpeg))
+    image = decode(jpeg)
+    if hasattr(table, "validate_image"):
+        table.validate_anchors(image, C.REAL_ANCHORS, C.ANCHOR_SIZE)
+    markers = detect_markers(image)
     out = {}
     h = C.PHONE_SIZE[2]
     for phone in C.PHONES.values():
@@ -37,7 +41,7 @@ def locate_phones_aruco(jpeg: bytes, table: TableMap) -> dict[str, PhonePose]:
         if m is None:
             continue
         mx, my = table.to_table(*m.center_px, height=h)
-        yaw = table.yaw_to_table(*m.center_px, m.yaw_px) + C.PHONE_MARKER_YAW
+        yaw = item_top_yaw_table(m, table, h) + C.PHONE_MARKER_YAW
         ox, oy = C.PHONE_MARKER_OFFSET          # marker position in the phone frame
         c, s = math.cos(yaw), math.sin(yaw)
         x, y = mx - (c * ox - s * oy), my - (s * ox + c * oy)

@@ -3,37 +3,16 @@
 from __future__ import annotations
 
 import math
-from typing import Literal
 
 import cv2
 import numpy as np
 
+from charger.perception.orientation import (  # one source of truth used by CV and robot motion
+    ITEM_TOP_SIDE_BY_MARKER,
+    MarkerSide,
+    side_midpoint,
+)
 from charger.perception.table import Marker
-
-MarkerSide = Literal["top", "right", "bottom", "left"]
-
-# Physical mounting conventions supplied for the charger and phone markers:
-# - ID 0: the physical item's top points out of the canonical LEFT edge.
-# - IDs 1 and 2: the initially supplied direction was physically reversed, so
-#   the phone's top points out of the canonical BOTTOM edge.
-ITEM_TOP_SIDE_BY_MARKER: dict[int, MarkerSide] = {
-    0: "left",
-    1: "bottom",
-    2: "bottom",
-}
-
-_SIDE_CORNERS: dict[MarkerSide, tuple[int, int]] = {
-    "top": (0, 1),
-    "right": (1, 2),
-    "bottom": (2, 3),
-    "left": (3, 0),
-}
-
-
-def side_midpoint(marker: Marker, side: MarkerSide) -> np.ndarray:
-    """Return the image-pixel midpoint of a decoded marker's canonical side."""
-    first, second = _SIDE_CORNERS[side]
-    return (marker.corners[first] + marker.corners[second]) / 2.0
 
 
 def heading_deg(marker: Marker, side: MarkerSide) -> float:

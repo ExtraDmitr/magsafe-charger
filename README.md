@@ -8,6 +8,9 @@ block can be swapped for Gemini one at a time (ladder L0 -> L3).
 Architecture doc: see the project thread (Claude Doc "MagSafe charger architecture").
 Diagrams: Miro board, frames "A1..." next to the ladder.
 
+Current three-anchor D435i commissioning order: see
+[`docs/yt_integrated_sequence.md`](docs/yt_integrated_sequence.md) on branch `yt_integrated`.
+
 ## Status at submission (2026-11-29, 16:00 SGT)
 
 | Part | Where it runs | State |

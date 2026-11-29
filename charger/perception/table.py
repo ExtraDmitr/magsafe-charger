@@ -38,6 +38,7 @@ def _params() -> "cv2.aruco.DetectorParameters":
     # Close-up markers (the adapter seen by the wrist camera fills ~240 px) need a larger
     # adaptive-threshold window than the default 23 px, or their big cells never binarise.
     p.adaptiveThreshWinSizeMax = 53
+    p.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     return p
 
 
@@ -69,10 +70,10 @@ class TableMap:
         cx, cy = self.camera_xy
         return cx + (x - cx) * s, cy + (y - cy) * s
 
-    def yaw_to_table(self, px, py, yaw_px: float) -> float:
+    def yaw_to_table(self, px, py, yaw_px: float, height: float = 0.0) -> float:
         """Image direction -> table yaw, by mapping a short segment."""
-        x0, y0 = self.to_table(px, py)
-        x1, y1 = self.to_table(px + 20 * math.cos(yaw_px), py + 20 * math.sin(yaw_px))
+        x0, y0 = self.to_table(px, py, height)
+        x1, y1 = self.to_table(px + 20 * math.cos(yaw_px), py + 20 * math.sin(yaw_px), height)
         return math.atan2(y1 - y0, x1 - x0)
 
     def save(self, path: Path) -> None:

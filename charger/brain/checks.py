@@ -10,7 +10,10 @@ from ..perception.table import TableMap, decode, detect_markers
 
 async def adapter_on_phone_aruco(robot, table: TableMap, phone_pose, log) -> bool:
     jpeg = await robot.camera_jpeg(C.OVERHEAD_CAMERA)
-    m = detect_markers(decode(jpeg)).get(C.ADAPTER_ARUCO_ID)
+    image = decode(jpeg)
+    if hasattr(table, "validate_image"):
+        table.validate_anchors(image, C.REAL_ANCHORS, C.ANCHOR_SIZE)
+    m = detect_markers(image).get(C.ADAPTER_ARUCO_ID)
     if m is None:
         log("check: adapter marker not visible")
         return False

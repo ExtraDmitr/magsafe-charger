@@ -4,7 +4,7 @@
     uv run python scripts/align_adapter.py --move       # go there slowly and hold (arm moves!)
 
 Pipeline (read-only until --move):
-  overview frames -> TableCamera.fit (camera pose from table anchors, perception/pnp.py)
+  overview frames -> saved three-anchor D435i camera pose (real) or TableCamera.fit (sim)
   -> adapter marker at z = ADAPTER_HEIGHT -> (x, y, yaw)
   -> pre-grip = the first point of skills.grab_adapter: jaws open, pointing down,
      HOVER_HEIGHT above the block top, shifted toward the fixed jaw, jaw yaw from the marker.
@@ -25,14 +25,15 @@ import cv2
 import numpy as np
 
 REACH = 0.45            # m from the base origin: farther "adapter" detections are other markers
-POSE_FILE = Path(__file__).resolve().parent.parent / "calib" / (            # fixed camera; sim keeps its own
-    "overview_pose_sim.json" if os.environ.get("CHARGER_SIM", "0") == "1" else "overview_pose.json")
+POSE_FILE = Path(__file__).resolve().parent.parent / "calib" / (
+    "overview_pose_sim.json" if os.environ.get("CHARGER_SIM", "0") == "1" else "table_camera_real.json")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("CHARGER_SIM", "0")
 from hebbian_rua.client.station_client import StationClient  # noqa: E402
 
 from charger import config as C, skills  # noqa: E402
+from charger.perception.orientation import item_top_yaw_table  # noqa: E402
 from charger.perception.pnp import WRIST_HFOV_DEG, TableCamera, detect_markers_upscaled  # noqa: E402
 from charger.perception.table import detect_markers  # noqa: E402
 from charger.station import MotionError, Robot  # noqa: E402
@@ -44,44 +45,64 @@ def team(x: float, y: float) -> str:
 
 async def locate_adapter(frames: int = 15):
     """Median over frames: (x, y, yaw) of the adapter marker, plus the camera fit."""
+    cam = TableCamera.load(POSE_FILE) if (not C.SIM and POSE_FILE.exists()) else None
+    if not C.SIM and cam is None:
+        raise RuntimeError(
+            f"missing {POSE_FILE.name}; run scripts/calibrate_three_anchors.py before alignment"
+        )
+    last_validation_error = None
     async with StationClient() as st:
-        cam, hits = None, []
+        hits = []
         for _ in range(frames):
             img = cv2.imdecode(np.frombuffer((await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg, np.uint8),
                                cv2.IMREAD_COLOR)
-            try:
-                c = TableCamera.fit(img, C.ANCHORS, C.ANCHOR_SIZE)
-                if cam is None or len(c.anchors_used) > len(cam.anchors_used) or c.error_px < cam.error_px:
-                    cam = c
-            except RuntimeError:
-                pass
+            if C.SIM:
+                try:
+                    c = TableCamera.fit(img, C.ANCHORS, C.ANCHOR_SIZE)
+                    if cam is None or len(c.anchors_used) > len(cam.anchors_used) or c.error_px < cam.error_px:
+                        cam = c
+                except RuntimeError:
+                    pass
+            else:
+                try:
+                    cam.validate_anchors(img, C.REAL_ANCHORS, C.ANCHOR_SIZE)
+                except RuntimeError as exc:
+                    last_validation_error = str(exc)
+                    await asyncio.sleep(0.2)
+                    continue
             m = detect_markers_upscaled(img).get(C.ADAPTER_ARUCO_ID)
             if m is not None and cam is not None:
-                h = cam.marker_on_plane(m, C.ADAPTER_HEIGHT)
+                x, y = cam.to_table(*m.center_px, height=C.ADAPTER_HEIGHT)
+                h = (x, y, item_top_yaw_table(m, cam, C.ADAPTER_HEIGHT))
                 if math.hypot(h[0], h[1]) <= REACH:          # ignore far-away marker 0s
                     hits.append(h)
             await asyncio.sleep(0.2)
-    if cam is not None:
-        cam.save(POSE_FILE)                  # camera doesn't move: reuse when the arm hides anchors
-    elif POSE_FILE.exists():
-        cam = TableCamera.load(POSE_FILE)
-        print(f"anchors hidden (arm in the way?): using the saved camera pose {POSE_FILE.name}")
-        # re-detect the adapter with the saved pose
-        async with StationClient() as st:
-            for _ in range(frames):
-                img = cv2.imdecode(np.frombuffer((await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg, np.uint8),
-                                   cv2.IMREAD_COLOR)
-                m = detect_markers_upscaled(img).get(C.ADAPTER_ARUCO_ID)
-                if m is not None:
-                    h = cam.marker_on_plane(m, C.ADAPTER_HEIGHT)
-                    if math.hypot(h[0], h[1]) <= REACH:
-                        hits.append(h)
-                await asyncio.sleep(0.2)
-    else:
-        raise RuntimeError("no camera fit: anchors not in view and no saved pose (park the arm away, run again)")
+    if C.SIM:
+        if cam is not None:
+            cam.save(POSE_FILE)              # simulator camera doesn't move; reuse if anchors are hidden
+        elif POSE_FILE.exists():
+            cam = TableCamera.load(POSE_FILE)
+            print(f"anchors hidden: using the saved simulator camera pose {POSE_FILE.name}")
+            async with StationClient() as st:
+                for _ in range(frames):
+                    img = cv2.imdecode(
+                        np.frombuffer((await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg, np.uint8),
+                        cv2.IMREAD_COLOR,
+                    )
+                    m = detect_markers_upscaled(img).get(C.ADAPTER_ARUCO_ID)
+                    if m is not None:
+                        x, y = cam.to_table(*m.center_px, height=C.ADAPTER_HEIGHT)
+                        h = (x, y, item_top_yaw_table(m, cam, C.ADAPTER_HEIGHT))
+                        if math.hypot(h[0], h[1]) <= REACH:
+                            hits.append(h)
+                    await asyncio.sleep(0.2)
+        else:
+            raise RuntimeError("no simulator camera fit: anchors not in view and no saved pose")
     if not hits:
         raise RuntimeError(f"adapter marker {C.ADAPTER_ARUCO_ID} not seen within {REACH} m in {frames} frames "
-                           f"(it is small from the side camera: turn it to face the camera, or move it closer)")
+                           f"(it is small from the side camera: turn it to face the camera, or move it closer)"
+                           + (f"; last calibration check: {last_validation_error}"
+                              if last_validation_error else ""))
     x = statistics.median(h[0] for h in hits)
     y = statistics.median(h[1] for h in hits)
     yaw = math.atan2(statistics.median(math.sin(h[2]) for h in hits), statistics.median(math.cos(h[2]) for h in hits))
@@ -128,7 +149,9 @@ async def scan_with_wrist(span: float = 0.4, speed: float = 0.15):
                     try:
                         cam = TableCamera.fit(img, C.ANCHORS, C.ANCHOR_SIZE, min_anchors=1,
                                               hfov_deg=WRIST_HFOV_DEG, found=found)
-                        h = cam.marker_on_plane(found[C.ADAPTER_ARUCO_ID], C.ADAPTER_HEIGHT)
+                        marker = found[C.ADAPTER_ARUCO_ID]
+                        x, y = cam.to_table(*marker.center_px, height=C.ADAPTER_HEIGHT)
+                        h = (x, y, item_top_yaw_table(marker, cam, C.ADAPTER_HEIGHT))
                         hits.append(h)
                         print(f"   wrist sees {ids}: adapter at {team(h[0], h[1])} (fit err {cam.error_px:.1f}px)")
                     except RuntimeError as e:

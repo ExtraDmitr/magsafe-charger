@@ -70,7 +70,7 @@ PHONES = {
 PHONE_MARKER_SIZE = 0.030
 # Sticker centre in the phone frame (x toward the phone top): near the bottom end.
 PHONE_MARKER_OFFSET = (-(0.1476 / 2 - 0.030 / 2 - 0.006), 0.0)
-PHONE_MARKER_YAW = 0.0      # marker "top edge" direction -> phone top; found by test_04
+PHONE_MARKER_YAW = 0.0      # fine adjustment after IDs 1/2 canonical-bottom -> phone-top convention
 # Where the MagSafe ring sits on the phone back, in the phone frame (centre of the back).
 MAGSAFE_OFFSET = (0.0, 0.0)
 
@@ -81,9 +81,10 @@ ADAPTER_MARKER_SIZE = 0.025      # fills the 25 mm recess on the v5 block top
 # --- Cameras / calibration -----------------------------------------------------------
 OVERHEAD_CAMERA_POS = (0.17, 0.0, 0.70)
 OVERHEAD_CAMERA_FOVY_DEG = 45
-# ArUco 4x4 anchors taped flat at measured table points (id -> x, y). Overhead camera must
-# see all four. Measure from the arm base centre with a tape measure on the day.
-PAN_AXIS_X = 0.0388   # RUA: the shoulder_pan axis is 3.88 cm forward of the base origin (station state)
+# ArUco 4x4 anchors taped flat at measured table points (id -> x, y).  The real setup has
+# three fixed anchors.  Their coordinates were measured directly from the robot centre,
+# which is (0, 0), so do not apply the older shoulder-pan-axis correction to them.
+PAN_AXIS_X = 0.0388   # retained for legacy scripts that explicitly measure from the pan axis
 
 
 def from_pan_axis(right_cm: float, forward_cm: float) -> tuple[float, float]:
@@ -92,14 +93,14 @@ def from_pan_axis(right_cm: float, forward_cm: float) -> tuple[float, float]:
     return (PAN_AXIS_X + forward_cm / 100.0, -right_cm / 100.0)
 
 
-# Measured 2026-11-29 ~14:30 on the real table (L shape 12-11-13, 20 cm sides).
-# 14 closes the square; place it, check it in scripts/live_view.py, then re-measure all four.
-# The overview camera must see all four at once (the homography needs 4 centres).
+# Measured 2026-11-29 from the robot centre, in RUA world coordinates (x, y), centimetres
+# converted to metres.  Three non-collinear markers are sufficient because the real-camera
+# path fits all four corners of every marker with calibrated camera intrinsics (PnP); it does
+# not use the old four-centre homography.
 REAL_ANCHORS = {
-    12: from_pan_axis(10, 15),
-    11: from_pan_axis(10, 35),
-    13: from_pan_axis(-10, 35),
-    14: from_pan_axis(-10, 15),    # proposed, not placed yet
+    12: (0.10, 0.15),
+    13: (-0.10, 0.35),
+    11: (0.10, 0.35),
 }
 SIM_ANCHORS = {10: (0.32, 0.22), 11: (0.32, -0.22), 12: (0.05, 0.22), 13: (0.05, -0.22)}  # sim scene
 ANCHORS = SIM_ANCHORS if SIM else REAL_ANCHORS
@@ -108,7 +109,8 @@ ANCHORS = SIM_ANCHORS if SIM else REAL_ANCHORS
 # lens, so it drifts away from markers 12/11. Update after each tape check.
 OVERVIEW_CORRECTION_CM = (0.0, 0.0)
 ANCHOR_SIZE = 0.030                 # black square side, measured on the real table markers (30 mm)
-TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # written by test_04
+TABLE_MAP_FILE = "table_map_sim.json" if SIM else "table_map_real.json"   # sim/legacy homography only
+TABLE_CAMERA_FILE = "table_camera_real.json"  # D435i intrinsics + camera-to-robot PnP
 CHECKER_SQUARES = 8                 # inner corners = squares - 1
 CHECKER_SQUARE_M = 0.025
 CHECKER_CENTER = (0.17, 0.0)

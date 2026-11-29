@@ -25,7 +25,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # keys live in .en
 from . import config as C  # noqa: E402  (config reads env vars, so load .env first)
 from . import phone_status  # noqa: E402
 from .brain import l0_state_machine as l0  # noqa: E402
-from .perception.table import TableMap
+from .perception.runtime import load_mapper
 from .requests import Request, Telegram, keyboard_source
 from .station import LeaseHeldElsewhere, Robot
 
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 async def serve(level: int, once: str | None, charge_seconds: float, telegram: bool) -> int:
-    table = TableMap.load(ROOT / "calib" / C.TABLE_MAP_FILE)   # from tests/test_04_perception.py
+    table = load_mapper(ROOT)
     queue: asyncio.Queue[Request] = asyncio.Queue()
     now = {"robot": None, "task": None, "phone": None, "action": None}   # what /status and /stop see
 

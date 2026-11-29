@@ -43,13 +43,51 @@ async def goto(robot: Robot, name: str):
     await robot.move_joints(target, speed=C.SPEED_SLOW)
 
 
+async def phone_target(phone_id: int = 1, frames: int = 10):
+    """MagSafe centre from the side camera: phone marker + PHONE_MARKER_OFFSET toward the phone top.
+    Yt's convention (cv/orientation.py): the phone marker's canonical BOTTOM edge = the phone's TOP."""
+    import math, statistics
+    import cv2, numpy as np
+    from hebbian_rua.client.station_client import StationClient
+    from charger.perception.pnp import TableCamera, detect_markers_upscaled
+    cam = TableCamera.load(ROOT / "calib" / "overview_pose.json")
+    hits = []
+    async with StationClient() as st:
+        for _ in range(frames):
+            img = cv2.imdecode(np.frombuffer((await st.camera_jpeg(C.OVERHEAD_CAMERA)).jpeg, np.uint8), cv2.IMREAD_COLOR)
+            m = detect_markers_upscaled(img).get(phone_id)
+            if m is not None:
+                hits.append(cam.marker_on_plane(m, C.PHONE_SIZE[2]))
+            await asyncio.sleep(0.15)
+    if not hits:
+        return None
+    x = statistics.median(h[0] for h in hits); y = statistics.median(h[1] for h in hits)
+    yaw = math.atan2(statistics.median(math.sin(h[2]) for h in hits), statistics.median(math.cos(h[2]) for h in hits))
+    top = yaw + math.pi                                   # phone top = opposite of the marker's top edge
+    d = -C.PHONE_MARKER_OFFSET[0]                         # 0.0528 m from marker centre to phone centre
+    return x + d * math.cos(top), y + d * math.sin(top)
+
+
+async def place_on_target(robot: Robot, target_xy, adapter_minus_tool):
+    """From PhoneAbove: straight line (orientation kept) so the ADAPTER lands on target_xy, then down
+    to the taught PhonePlace height."""
+    s = await robot.state(); t = s.tool.position
+    tx, ty = target_xy[0] - adapter_minus_tool[0], target_xy[1] - adapter_minus_tool[1]
+    z_place = poses.get("PhonePlace").tool_xyz[2]
+    print(f"   tool -> ({tx:.3f}, {ty:+.3f}) at z {t[2]:.3f}, then down to {z_place:.3f}")
+    for z in (t[2], z_place):
+        r = await robot.moving.move_to_pose([tx, ty, z], None, max_joint_speed=C.MAX_SPEED)
+        if not r.completed:
+            raise MotionError(f"place move: {r.outcome} {r.detail}")
+
+
 async def lift(robot: Robot, dz: float = 0.04):
     s = await robot.state(); t = s.tool.position
     q = list(s.measured_joints); q[1] -= 0.12        # shoulder up: works whatever the wrist angle
     await robot.move_joints(q, speed=C.SPEED_SLOW)
 
 
-async def main(wait_s: float, start: str, tilt: float, peel_lift: float) -> int:
+async def main(wait_s: float, start: str, tilt: float, peel_lift: float, use_camera: bool = True) -> int:
     missing = [n for n in NEEDED if poses.get(n) is None]
     if missing:
         print(f"teach these poses first (scripts/teach_poses.py): {', '.join(missing)}"); return 1
@@ -66,7 +104,17 @@ async def main(wait_s: float, start: str, tilt: float, peel_lift: float) -> int:
             if "carry" in todo:
                 print("== carry"); await lift(robot); await goto(robot, "PhoneAbove")
             if "place" in todo:
-                print("== place"); await goto(robot, "PhonePlace")
+                print("== place")
+                tgt = await phone_target() if use_camera else None
+                if tgt is not None:
+                    ref = json.loads((ROOT / "calib" / "align_ref.json").read_text())
+                    br, bf = ref.get("overview_bias_cm", [0.0, 0.0])      # tool - adapter, team cm
+                    adapter_minus_tool = (-bf / 100.0, br / 100.0)        # -> RUA (x fwd, y left)
+                    print(f"   camera: MagSafe centre at right {-tgt[1]*100:+.1f}, forward {(tgt[0]-C.PAN_AXIS_X)*100:.1f} cm")
+                    await place_on_target(robot, tgt, adapter_minus_tool)
+                else:
+                    print("   (no phone marker / --taught-place: using the taught PhonePlace)")
+                    await goto(robot, "PhonePlace")
                 await robot.gripper(C.GRIPPER_RELEASE); await asyncio.sleep(0.5)
                 await goto(robot, "PhoneAbove")
                 print("   charger on the phone (watch Telegram for 'Phone A: charging')")
@@ -97,8 +145,15 @@ if __name__ == "__main__":
     ap.add_argument("--from-step", default="grab", choices=STEPS)
     ap.add_argument("--tilt", type=float, default=0.20, help="peel: wrist_flex change (flip sign if the wrong edge lifts)")
     ap.add_argument("--peel-lift", type=float, default=-0.15, help="peel: shoulder_lift change (negative = up)")
+    ap.add_argument("--taught-place", action="store_true", help="place at the taught PhonePlace (no camera)")
+    ap.add_argument("--show-target", action="store_true", help="only print the camera's MagSafe target, no motion")
     a = ap.parse_args()
+    if a.show_target:
+        t = asyncio.run(phone_target())
+        print("no phone marker seen" if t is None else
+              f"MagSafe centre: right {-t[1]*100:+.1f} cm, forward {(t[0]-C.PAN_AXIS_X)*100:.1f} cm (RUA x={t[0]:.3f} y={t[1]:+.3f})")
+        raise SystemExit(0)
     try:
-        raise SystemExit(asyncio.run(main(a.wait, a.from_step, a.tilt, a.peel_lift)))
+        raise SystemExit(asyncio.run(main(a.wait, a.from_step, a.tilt, a.peel_lift, not a.taught_place)))
     except KeyboardInterrupt:
         raise SystemExit(130)
